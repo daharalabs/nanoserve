@@ -94,11 +94,14 @@ TOPK_SEED = 7283
 #   full vector (sigma 0.00249, five sigma 0.0124). measured (seed 3917): cpu 0.00248 (ten
 #   times is 0.0248), mps 0.00175 (0.0175). The no-nucleus variant is 0.1375 away from the
 #   two-token answer: 4.6 tolerances on cpu, 6.9 on mps; the one-token variant is 0.3125 away.
-#   cuda: measured 3.074999999999939e-3 (one run; Kaggle Tesla T4 (7, 5), torch 2.15.0+cu132,
-#   Triton 3.9.0, driver 580.178.04), so R11 gives 4e-2, and 4 * 4e-2 = 0.16 is ABOVE the 0.1375
-#   distance of the no-nucleus variant: the separation check cannot hold, so the value stays
-#   pending until the controller rules (tests/test_tolerance_tables.py lists it).
+# cuda: measured 3.074999999999939e-3 with N_ROWS draws (one run; Kaggle Tesla T4 (7, 5), torch
+#   2.15.0+cu132, Triton 3.9.0, driver 580.178.04), so R11 gave 4e-2, and 4 * 4e-2 = 0.16 is above
+#   the 0.1375 distance of the no-nucleus variant. D9's fix is more samples, not a smaller
+#   SEPARATION: the cuda case now draws TOPP_CUDA_DRAWS (4 times N_ROWS), which should roughly
+#   halve the deviation. The value awaits the next T4 run (measurement form: inf), and
+#   tests/test_tolerance_tables.py lists the table until then.
 TOPP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": CUDA_PENDING}
+TOPP_CUDA_DRAWS = 4 * N_ROWS
 TOPP_ROW = [math.log(p) for p in (0.12, 0.55, 0.08, 0.25)]
 TOPP_SEED = 3917
 
@@ -240,9 +243,10 @@ def test_top_p_keeps_the_smallest_set_reaching_p(device, record_property):
         1e-9: exact_probs(TOPP_ROW, keep=[1]),
     }
     measured = []
+    draws = TOPP_CUDA_DRAWS if device == "cuda" else N_ROWS
     for top_p, expected in cases.items():
         freq = frequencies(
-            draw_many(TOPP_ROW, SamplingParams(top_p=top_p), device, TOPP_SEED), vocab
+            draw_many(TOPP_ROW, SamplingParams(top_p=top_p), device, TOPP_SEED, n=draws), vocab
         )
         measured.append(deviation(freq, expected))
         assert measured[-1] <= TOPP_TOL[device], top_p
