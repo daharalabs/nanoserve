@@ -46,10 +46,10 @@ INT64_MAX = 2**63 - 1
 # draws are deterministic there, so the test sees the measured value again). Each test also
 # asserts that its wrong variant lies at least SEPARATION tolerances from the right answer.
 SEPARATION = 4
-# The "cuda" entries are float("inf") in a measurement commit: the test records the measured
-# deviation (a junit property "measure_sampler_<name>", D9) and the next commit sets the value
-# by the rule above. The separation checks need a finite tolerance, so they run for the cuda
-# case only once it is set.
+# A "cuda" entry that is float("inf") (CUDA_PENDING) bounds nothing: the test records the measured
+# deviation (a junit property "measure_sampler_<name>", D9) and a later commit sets the value by
+# the rule above. The separation checks need a finite tolerance, so they run for the cuda case
+# once it is set.
 CUDA_PENDING = float("inf")
 
 
@@ -72,8 +72,10 @@ def assert_separated(wrong, expected, tolerance):
 # TEMP_TOL. p = 0.506: sigma = sqrt(0.506 * 0.494 / 40000) = 0.00250, five sigma = 0.0125.
 #   measured (seed 6151): cpu 0.00257 (ten times is 0.0257), mps 0.00135 (0.0135).
 #   The temperature-ignored variant is 0.159 away: 5.3 tolerances on cpu, 7.9 on mps.
-#   cuda: measurement commit, replaced in the next commit.
-TEMP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": CUDA_PENDING}
+# cuda: measured 2.320885717703447e-3 (one run; Kaggle Tesla T4 (7, 5), torch 2.15.0+cu132,
+#   Triton 3.9.0, driver 580.178.04); ten times is 0.0232..., so by the rule above 0.03; 4 *
+#   0.03 = 0.12 is below the 0.159 distance of the temperature-ignored variant.
+TEMP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": 0.03}
 TEMP_ROW = [2.0, 1.0, 0.0, -50.0]
 TEMP_SEED = 6151
 
@@ -81,8 +83,10 @@ TEMP_SEED = 6151
 #   full vector (sigma 0.00247, five sigma 0.0123), over k = 2 and the four keep-everything
 #   cases. measured (seed 7283): cpu 0.00176 (ten times is 0.0176), mps 0.00287 (0.0287).
 #   The cut-ignored variant is 0.246 away: 12.3 tolerances on cpu, 8.2 on mps.
-#   cuda: measurement commit, replaced in the next commit.
-TOPK_TOL = {"cpu": 0.02, "mps": 0.03, "cuda": CUDA_PENDING}
+# cuda: measured 3.3186553143081388e-3 (one run; Kaggle Tesla T4 (7, 5), torch 2.15.0+cu132,
+#   Triton 3.9.0, driver 580.178.04); ten times is 0.0332..., so by the rule above 0.04; 4 *
+#   0.04 = 0.16 is below the 0.246 distance of the cut-ignored variant.
+TOPK_TOL = {"cpu": 0.02, "mps": 0.03, "cuda": 0.04}
 TOPK_ROW = [1.5, 0.3, 2.2, -0.4, 0.9, 1.1, -1.0]
 TOPK_SEED = 7283
 
@@ -90,7 +94,10 @@ TOPK_SEED = 7283
 #   full vector (sigma 0.00249, five sigma 0.0124). measured (seed 3917): cpu 0.00248 (ten
 #   times is 0.0248), mps 0.00175 (0.0175). The no-nucleus variant is 0.1375 away from the
 #   two-token answer: 4.6 tolerances on cpu, 6.9 on mps; the one-token variant is 0.3125 away.
-#   cuda: measurement commit, replaced in the next commit.
+#   cuda: measured 3.074999999999939e-3 (one run; Kaggle Tesla T4 (7, 5), torch 2.15.0+cu132,
+#   Triton 3.9.0, driver 580.178.04), so R11 gives 4e-2, and 4 * 4e-2 = 0.16 is ABOVE the 0.1375
+#   distance of the no-nucleus variant: the separation check cannot hold, so the value stays
+#   pending until the controller rules (tests/test_tolerance_tables.py lists it).
 TOPP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": CUDA_PENDING}
 TOPP_ROW = [math.log(p) for p in (0.12, 0.55, 0.08, 0.25)]
 TOPP_SEED = 3917
@@ -101,8 +108,10 @@ TOPP_SEED = 3917
 #   0.133 over the three kept ids (softmax of 2.0, 1.2 and 0.5), whose largest distance from
 #   a third is 0.265: 13.2 tolerances on cpu, 5.3 on mps. Leaving the cut off would draw the
 #   fourth id a quarter of the time, and the test asserts it is never drawn.
-#   cuda: measurement commit, replaced in the next commit.
-THIRDS_TOL = {"cpu": 0.02, "mps": 0.05, "cuda": CUDA_PENDING}
+# cuda: measured 3.8416666666666877e-3 (one run; Kaggle Tesla T4 (7, 5), torch 2.15.0+cu132,
+#   Triton 3.9.0, driver 580.178.04); ten times is 0.0384..., so by the rule above 0.04; 4 *
+#   0.04 = 0.16 is below the 0.265 distance of the wrong temperature.
+THIRDS_TOL = {"cpu": 0.02, "mps": 0.05, "cuda": 0.04}
 THIRDS_ROW = [0.5, 2.0, -1.0, 1.2]
 THIRDS_SEED = 5501
 
@@ -994,15 +1003,44 @@ def test_seeded_streams_are_reproducible_and_advance(device):
         assert not torch.equal(before, after)
 
 
+def check_shared_generator_on_cuda(meta, singles):
+    """What CUDA does guarantee for rows that share a generator: the same seed gives the same
+    batched draws on every run, the first row of a fresh batched call is the first row of a fresh
+    one-row call, and a batched call advances the shared generator."""
+
+    def batched_run():
+        gen = make_generator(61, "cuda")
+        draws = []
+        for step in range(STEPS):
+            logits = torch.stack([step_row(step + 100 * i) for i in range(4)]).to("cuda")
+            before = state(gen)
+            draws.append(sample(logits, meta, [gen] * 4).tolist())
+            assert not torch.equal(state(gen), before), step  # the generator was advanced
+        return draws
+
+    first = batched_run()
+    assert batched_run() == first
+    logits = torch.stack([step_row(100 * i) for i in range(4)]).to("cuda")
+    serial_gen = make_generator(61, "cuda")
+    assert first[0][0] == sample(logits[:1], singles[0], [serial_gen]).item()
+
+
 def test_unseeded_rows_sharing_a_generator_are_drawn_in_row_order(device):
     # Rows that share a generator are drawn in one multinomial call in row order, which here
     # equals calling the rows one at a time on one generator. Measured: equal on both devices
     # for this scenario (64 columns, 4 rows, 12 steps) on Apple M6 with torch 2.15.0. That
     # equality is not a documented torch guarantee, so a failure on a new torch or device means
     # this assumption needs a new look, not that the sampler is wrong.
+    # CUDA is the case in point: its Philox generator advances its offset per call, so the batched
+    # draw and the one-row-at-a-time draw can differ (Kaggle T4, torch 2.15.0+cu132, one step:
+    # batched [33, 2, 19, 34] against serial [33, 2, 21, 45]). The equality above is a CPU and MPS
+    # measurement, not a torch guarantee; CUDA gets its own expectation (Ruling T4a).
     params = [SEEDED, NEIGHBOUR_A, NEIGHBOUR_C, NEIGHBOUR_D]
     meta = build_sampling_metadata(params, device)
     singles = [build_sampling_metadata([p], device) for p in params]
+    if device == "cuda":
+        check_shared_generator_on_cuda(meta, singles)
+        return
     batched_gen, serial_gen = make_generator(61, device), make_generator(61, device)
     for step in range(STEPS):
         logits = torch.stack([step_row(step + 100 * i) for i in range(4)]).to(device)

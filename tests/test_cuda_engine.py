@@ -33,15 +33,16 @@ PROMPTS = {
 STEPS_BEFORE_THIRD = 3
 
 
-def test_free_kv_bytes_on_cuda():
+def test_free_kv_bytes_on_cuda(record_property):
     """S07 to-do 3: the sizing input on a real device is a positive int no larger than the card."""
     free = _free_kv_bytes("cuda")
     total = torch.cuda.get_device_properties(0).total_memory
     assert isinstance(free, int)
     assert 0 < free <= total
+    record_property("measure_cuda_free_kv_bytes", free)
 
 
-def test_engine_sizes_pool_from_cuda_memory(tmp_path):
+def test_engine_sizes_pool_from_cuda_memory(tmp_path, record_property):
     path = write_tiny_engine_checkpoint(tmp_path)
     config = tiny_config(
         path,
@@ -62,6 +63,8 @@ def test_engine_sizes_pool_from_cuda_memory(tmp_path):
         assert 0 < engine.kv_budget_bytes <= torch.cuda.get_device_properties(0).total_memory
         expected = compute_num_kv_blocks(engine.kv_budget_bytes, 0.05, bytes_per_token, 16)
         assert engine.config.num_kv_blocks == expected
+        record_property("measure_cuda_engine_kv_budget_bytes", engine.kv_budget_bytes)
+        record_property("measure_cuda_pool_blocks", expected)
         assert engine.allocator.num_free_blocks == expected
         assert engine.kv_cache.num_blocks == expected
         assert engine.kv_cache.bytes_per_token() == bytes_per_token
