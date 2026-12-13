@@ -23,9 +23,6 @@ STILL_PENDING = {
     # No T4 run has measured the real models yet (Gemma could not mount on Kaggle).
     ("test_cuda_parity.py", "HF_FP16_TOL"),
     ("test_cuda_parity.py", "TEACHER_TOL"),
-    # The first measurement (3.075e-3) gave 4e-2 by R11, which broke the separation check; the
-    # cuda case now draws 4 times as many samples (Ruling T4c) and awaits the next T4 run.
-    ("test_sampler.py", "TOPP_TOL"),
 }
 
 

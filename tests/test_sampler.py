@@ -94,13 +94,13 @@ TOPK_SEED = 7283
 #   full vector (sigma 0.00249, five sigma 0.0124). measured (seed 3917): cpu 0.00248 (ten
 #   times is 0.0248), mps 0.00175 (0.0175). The no-nucleus variant is 0.1375 away from the
 #   two-token answer: 4.6 tolerances on cpu, 6.9 on mps; the one-token variant is 0.3125 away.
-# cuda: measured 3.074999999999939e-3 with N_ROWS draws (one run; Kaggle Tesla T4 (7, 5), torch
+# cuda: first run measured 3.074999999999939e-3 with N_ROWS draws (Kaggle Tesla T4 (7, 5), torch
 #   2.15.0+cu132, Triton 3.9.0, driver 580.178.04), so R11 gave 4e-2, and 4 * 4e-2 = 0.16 is above
-#   the 0.1375 distance of the no-nucleus variant. D9's fix is more samples, not a smaller
-#   SEPARATION: the cuda case now draws TOPP_CUDA_DRAWS (4 times N_ROWS), which should roughly
-#   halve the deviation. The value awaits the next T4 run (measurement form: inf), and
-#   tests/test_tolerance_tables.py lists the table until then.
-TOPP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": CUDA_PENDING}
+#   the 0.1375 distance of the no-nucleus variant. D9's fix was more samples: the cuda case draws
+#   TOPP_CUDA_DRAWS (4 times N_ROWS). Run 8 on the same T4 measured 0.002462499999999923 with
+#   those draws; ten times is 0.0246..., so by R11 the smallest one-digit number is 3e-2, and
+#   4 * 3e-2 = 0.12 is below the 0.1375 distance.
+TOPP_TOL = {"cpu": 0.03, "mps": 0.02, "cuda": 3e-2}
 TOPP_CUDA_DRAWS = 4 * N_ROWS
 TOPP_ROW = [math.log(p) for p in (0.12, 0.55, 0.08, 0.25)]
 TOPP_SEED = 3917
