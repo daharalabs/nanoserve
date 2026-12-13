@@ -22,9 +22,18 @@ Exit codes:
 - 13: Kaggle reported ``error`` or ``cancel*`` (the output is still fetched).
 - 14: the downloaded log is stale or foreign (nonce or commit mismatch).
 - 15: the log has no exit line (or no log at all).
+- 16: the kernel could not get Gemma from Hugging Face: the Kaggle secret ``HF_TOKEN`` is missing
+  or not attached, or the Hub refused it (license not accepted, bad token). The kernel reports
+  it, and this script passes it through like a pytest code.
 
 Credentials come from the environment (``KAGGLE_API_TOKEN``); the script never prints an
 environment value. Every subprocess on this machine goes through ``run``, which the tests replace.
+
+Gemma 3 is gated and the Kaggle model mount does not serve it to our token, so the
+``cuda-parity`` and ``record-golden`` kernels download ``google/gemma-3-1b-it`` from Hugging Face
+inside the run, with the Kaggle user secret ``HF_TOKEN``. The secret is attached to the kernel by
+hand in the Kaggle web UI (the CLI cannot do it), and ``run.py`` reads it at run time and hands it
+to the download process only; it is never in the pushed source, a command line, or the log.
 """
 
 from __future__ import annotations
@@ -63,13 +72,11 @@ TORCH_VERSION = "2.15.0"
 TORCH_CUDA_INDEX_URL = "https://download.pytorch.org/whl/cu132"
 TORCH_EXPECTED_VERSION = f"{TORCH_VERSION}+cu132"  # what `torch.__version__` must say
 
-# Gemma 3 1B comes from Kaggle Models (D13), so no Hugging Face token goes to Kaggle. Version 1
-# is the instance google/gemma-3/transformers/gemma-3-1b-it (versionNumber 1,
-# totalUncompressedBytes 2039043400), listed with `kaggle models get google/gemma-3` on
-# 2026-12-07. GEMMA_MOUNT_DIR stays None until a run has shown where the files are mounted; the
-# probe checks the one discovered mount meanwhile.
-GEMMA_MODEL_VERSION: int | None = 1
-GEMMA_MOUNT_DIR: str | None = None  # the directory under /kaggle/input that holds the files
+# Gemma 3 1B (gated) is downloaded from Hugging Face inside the kernel, with the Kaggle user secret
+# HF_TOKEN (see the module docstring); the Kaggle model mount of Gemma does not work for our token.
+GEMMA_REPO = "google/gemma-3-1b-it"
+GEMMA_SECRET = "HF_TOKEN"
+GEMMA_REFUSED_EXIT = 16  # the kernel's exit code when the secret is missing or the Hub refuses
 # sha256 of every file of ./models/google__gemma-3-1b-it on the Mac (hidden files and the
 # Hugging Face `.cache/` bookkeeping skipped), computed on 2026-12-07: the snapshot behind the
 # Mac goldens. Keys are file names relative to that directory.
@@ -83,7 +90,6 @@ GEMMA_MANIFEST: dict[str, str] = {
     "tokenizer.model": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
     "tokenizer_config.json": "bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1",
 }
-GEMMA_MODEL_SOURCE = "google/gemma-3/transformers/gemma-3-1b-it"
 GEMMA_LOCAL_NAME = "google__gemma-3-1b-it"
 
 POLL_SECONDS = 30
@@ -97,6 +103,7 @@ MIN_TIMEOUT_MIN = 10
 
 KERNEL_DIR = "/tmp/nanoserve"  # never under /kaggle/working: `kaggle kernels output` fetches it
 VENV_PY = "/tmp/venv/bin/python"
+GEMMA_DIR = f"{KERNEL_DIR}/models/{GEMMA_LOCAL_NAME}"
 WORKING = "/kaggle/working"
 JUNIT = f"{WORKING}/junit.xml"
 
@@ -216,18 +223,14 @@ def _install_commands(commit: str) -> list[str]:
 def _download_commands(marker: str) -> list[str]:
     if marker not in ("cuda-parity", "record-golden"):
         return []
-    if GEMMA_MOUNT_DIR is None:
-        raise ValueError(
-            f"marker {marker} needs the attached Gemma: set GEMMA_MODEL_VERSION and "
-            "GEMMA_MOUNT_DIR in scripts/kaggle_run.py from the probe run first"
-        )
-    return [
-        f"cd {KERNEL_DIR} && {VENV_PY} scripts/download_model.py --model Qwen/Qwen3-0.6B",
-        (
-            f"mkdir -p {KERNEL_DIR}/models && "
-            f"ln -sfn {shlex.quote(GEMMA_MOUNT_DIR)} {KERNEL_DIR}/models/{GEMMA_LOCAL_NAME}"
-        ),
-    ]
+    return [f"cd {KERNEL_DIR} && {VENV_PY} scripts/download_model.py --model Qwen/Qwen3-0.6B"]
+
+
+def _gemma_fetch_command(marker: str) -> str | None:
+    """The command that downloads Gemma; ``run.py`` runs it with HF_TOKEN set for it alone."""
+    if marker not in ("cuda-parity", "record-golden"):
+        return None
+    return f"cd {KERNEL_DIR} && {VENV_PY} -m scripts.kaggle_fetch_gemma"
 
 
 def _main_commands(marker: str) -> list[str]:
@@ -271,14 +274,14 @@ def log(line):
     print(line, flush=True)
 
 
-def sh(cmd, timeout):
+def sh(cmd, timeout, env=None):
     """Run ``cmd`` under bash with its output in run.log and on stdout.
 
-    Returns the exit code, or 124 after ``timeout`` seconds, when the whole process group is
-    killed.
+    ``env`` is the whole environment of the process (None: this process's own). Returns the exit
+    code, or 124 after ``timeout`` seconds, when the whole process group is killed.
     """
     script = "set -o pipefail; ( " + cmd + " ) 2>&1 | tee -a " + shlex.quote(LOG)
-    proc = subprocess.Popen(["bash", "-c", script], start_new_session=True)
+    proc = subprocess.Popen(["bash", "-c", script], start_new_session=True, env=env)
     try:
         return proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -310,15 +313,69 @@ def run_phase(name, commands, cap, deadline):
     return 0
 
 
+def read_hf_token():
+    """The Kaggle user secret HF_TOKEN, or None. Only the kind of failure is logged."""
+    try:
+        from kaggle_secrets import UserSecretsClient
+
+        value = UserSecretsClient().get_secret("HF_TOKEN")
+    except Exception as error:
+        log("[download] reading the Kaggle secret failed: " + type(error).__name__)
+        return None
+    return value or None
+
+
+def scrub_log(secret):
+    """Replace ``secret`` in run.log by a placeholder, should it ever have reached the file."""
+    try:
+        with open(LOG) as handle:
+            text = handle.read()
+        if secret in text:
+            with open(LOG, "w") as handle:
+                handle.write(text.replace(secret, "<redacted>"))
+    except OSError:
+        pass
+
+
+def download_phase(deadline):
+    """The download commands, then Gemma from Hugging Face with the Kaggle secret.
+
+    The token is read here, at run time, and put into the environment of the one download
+    process: not into this process's environment, a command line, a file or the log.
+    """
+    phase_deadline = min(time.monotonic() + DOWNLOAD_CAP_S, deadline)
+    code = run_phase("download", DOWNLOAD, None, phase_deadline)
+    if code != 0 or not GEMMA_FETCH:
+        return code
+    token = read_hf_token()
+    if token is None:
+        log(
+            "[download] the Kaggle secret HF_TOKEN is missing: attach it to this kernel "
+            "(Kaggle web UI, Add-ons, Secrets) and run again"
+        )
+        return GEMMA_REFUSED
+    remaining = phase_deadline - time.monotonic()
+    if remaining <= 0:
+        log("[download] time budget used up before: " + GEMMA_FETCH)
+        return 124
+    log("[download] $ " + GEMMA_FETCH + " (HF_TOKEN set from the Kaggle secret for this command)")
+    code = sh(GEMMA_FETCH, remaining, env=dict(os.environ, HF_TOKEN=token))
+    scrub_log(token)
+    log("[download] exit " + str(code))
+    return code
+
+
 def pipeline(deadline):
     code = run_phase("install", INSTALL, INSTALL_CAP_S, deadline)
     if code != 0:
         return TIMED_OUT if code == 124 else SETUP_FAILED
+    code = download_phase(deadline)
+    if code != 0:
+        if code == 124:
+            return TIMED_OUT
+        return GEMMA_REFUSED if code == GEMMA_REFUSED else SETUP_FAILED
     probe_code = run_phase("probe", [PROBE], PROBE_CAP_S, deadline)
     log("[probe] diagnostic only, exit " + str(probe_code) + " does not change the result")
-    code = run_phase("download", DOWNLOAD, DOWNLOAD_CAP_S, deadline)
-    if code != 0:
-        return TIMED_OUT if code == 124 else SETUP_FAILED
     code = run_phase("run", MAIN, None, deadline)
     return TIMED_OUT if code == 124 else code
 
@@ -369,8 +426,6 @@ def build_kernel_files(
         "competition_sources": [],
         "kernel_sources": [],
     }
-    if GEMMA_MODEL_VERSION is not None:
-        metadata["model_sources"] = [f"{GEMMA_MODEL_SOURCE}/{GEMMA_MODEL_VERSION}"]
     header = [
         '"""Generated by scripts/kaggle_run.py. Clones nanoserve at one commit and runs one marker."""',
         "import os",
@@ -394,6 +449,8 @@ def build_kernel_files(
         f"INSTALL = {_literal(_install_commands(commit))}",
         f"PROBE = {_literal(f'cd {KERNEL_DIR} && {VENV_PY} -m scripts.kaggle_probe')}",
         f"DOWNLOAD = {_literal(_download_commands(marker))}",
+        f"GEMMA_FETCH = {_gemma_fetch_command(marker)!r}",
+        f"GEMMA_REFUSED = {GEMMA_REFUSED_EXIT}",
         f"MAIN = {_literal(_main_commands(marker))}",
     ]
     return {

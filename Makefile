@@ -87,6 +87,9 @@ secrets:
 # log into artifacts/kaggle/<branch>-<marker>/. Push the branch first. ENV_FILE holds
 # KAGGLE_API_TOKEN and KAGGLE_USERNAME (the account's user name, not a secret). The T4 session
 # counts against the weekly Kaggle GPU quota; see the S10 plan for the budget.
+# kaggle-cuda-parity and kaggle-record-golden download google/gemma-3-1b-it from Hugging Face inside
+# the kernel with the Kaggle user secret HF_TOKEN, which you attach to the kernel by hand in the
+# Kaggle web UI (Add-ons, Secrets; the CLI cannot). Without it the run ends with exit code 16.
 #   make kaggle-cuda BRANCH=feat/16-triton-decode
 ENV_FILE ?= .env
 BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD)

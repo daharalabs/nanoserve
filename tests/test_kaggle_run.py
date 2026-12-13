@@ -120,8 +120,6 @@ def env(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(kaggle_run, "clock", clock.clock)
     monkeypatch.setattr(kaggle_run, "sleep", clock.sleep)
-    monkeypatch.setattr(kaggle_run, "GEMMA_MODEL_VERSION", None)
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", None)
     return clock
 
 
@@ -244,9 +242,7 @@ def test_user_flag_beats_environment(env, monkeypatch):
 # --- the two generated files ------------------------------------------------------------------
 
 
-def test_metadata(monkeypatch):
-    # without the Gemma constants: no model source
-    monkeypatch.setattr(kaggle_run, "GEMMA_MODEL_VERSION", None)
+def test_metadata():
     files = kaggle_run.build_kernel_files(BRANCH, SHA, "cuda", "u", 60, "n1")
     meta = json.loads(files["kernel-metadata.json"])
     assert meta["id"] == KERNEL_ID
@@ -257,24 +253,27 @@ def test_metadata(monkeypatch):
     assert meta["code_file"] == "run.py"
     assert meta["kernel_type"] == "script"
     assert meta["language"] == "python"
-    assert "model_sources" not in meta
-    # with the version set: the Gemma source on every marker
-    monkeypatch.setattr(kaggle_run, "GEMMA_MODEL_VERSION", 3)
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", "/kaggle/input/gemma")
-    for marker in ("cuda", "cuda-parity", "record-golden", "smoke"):
-        files = kaggle_run.build_kernel_files(BRANCH, SHA, marker, "u", 60, "n1")
-        meta = json.loads(files["kernel-metadata.json"])
-        assert meta["model_sources"] == ["google/gemma-3/transformers/gemma-3-1b-it/3"], marker
-        assert meta["id"] == f"u/nanoserve-feat-16-triton-decode-{marker}"
+    assert meta["dataset_sources"] == []
+    assert meta["kernel_sources"] == []
 
 
-def test_shipped_defaults_attach_gemma_version_1():
-    # the module's own constants, not patched: model 1 of the Kaggle instance, listed with
-    # `kaggle models get google/gemma-3` on 2026-12-07
-    assert kaggle_run.GEMMA_MODEL_VERSION == 1
-    files = kaggle_run.build_kernel_files(BRANCH, SHA, "cuda", "u", 60, "n1")
+@pytest.mark.parametrize("marker", ["cuda", "cuda-parity", "record-golden", "smoke"])
+def test_no_model_source_is_attached(marker):
+    # Gemma is downloaded from Hugging Face inside the kernel (the Kaggle model mount of Gemma
+    # does not work for our token), so the metadata attaches no model, and the secret is not
+    # in it either: the CLI cannot attach secrets, they are attached in the web UI.
+    files = kaggle_run.build_kernel_files(BRANCH, SHA, marker, "u", 60, "n1")
     meta = json.loads(files["kernel-metadata.json"])
-    assert meta["model_sources"] == ["google/gemma-3/transformers/gemma-3-1b-it/1"]
+    assert "model_sources" not in meta
+    assert not any("secret" in key or "token" in key for key in meta)
+    assert meta["id"] == f"u/nanoserve-feat-16-triton-decode-{marker}"
+
+
+def test_the_kaggle_mount_constants_are_gone():
+    for name in ("GEMMA_MODEL_VERSION", "GEMMA_MOUNT_DIR", "GEMMA_MODEL_SOURCE"):
+        assert not hasattr(kaggle_run, name), name
+    assert kaggle_run.GEMMA_REPO == "google/gemma-3-1b-it"
+    assert kaggle_run.GEMMA_DIR == f"{kaggle_run.KERNEL_DIR}/models/{kaggle_run.GEMMA_LOCAL_NAME}"
 
 
 def test_shipped_gemma_manifest_covers_the_snapshot_files():
@@ -341,8 +340,7 @@ def test_uv_venv_ignores_kaggles_uv_system_python():
 
 
 @pytest.mark.parametrize("marker", ["cuda", "cuda-parity", "smoke"])
-def test_triton_fp_fusion_is_set_explicitly(monkeypatch, marker):
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", "/kaggle/input/gemma")
+def test_triton_fp_fusion_is_set_explicitly(marker):
     (command,) = load_script(script_of(marker))["MAIN"]
     assert "TRITON_DEFAULT_FP_FUSION=1" in command
 
@@ -394,43 +392,53 @@ def test_run_script_pins_commit_and_command():
     assert all(len(n.args) == 2 for n in sh_calls)
 
 
-def test_run_script_runs_the_probe_after_install_and_before_the_command():
+def test_run_script_runs_install_download_probe_then_the_command():
     ns = load_script(script_of())
     assert ns["PROBE"].endswith("-m scripts.kaggle_probe")
     assert ns["PROBE"].startswith("cd /tmp/nanoserve && /tmp/venv/bin/python")
     body = script_of()
-    assert body.index('run_phase("install"') < body.index('run_phase("probe"')
-    assert body.index('run_phase("probe"') < body.index('run_phase("run"')
-
-
-def test_parity_marker_downloads_first(monkeypatch):
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", "/kaggle/input/gemma-3/x/1")
-    ns = load_script(script_of("cuda-parity"))
-    assert "scripts/download_model.py --model Qwen/Qwen3-0.6B" in ns["DOWNLOAD"][0]
-    assert "ln -sfn /kaggle/input/gemma-3/x/1" in ns["DOWNLOAD"][1]
-    assert "/models/google__gemma-3-1b-it" in ns["DOWNLOAD"][1]
-    assert len(ns["MAIN"]) == 1
-    assert '-m "cuda and parity"' in ns["MAIN"][0]
-    assert "NANOSERVE_REQUIRE_CUDA=1" in ns["MAIN"][0]
-
-
-def test_cuda_marker_downloads_nothing():
-    assert load_script(script_of("cuda"))["DOWNLOAD"] == []
+    # the probe checks the downloaded Gemma, so it runs after the download
+    order = [body.index(f'run_phase("{name}"') for name in ("install", "probe", "run")]
+    assert order == sorted(order)
+    assert body.index("download_phase(deadline)") < body.index('run_phase("probe"')
 
 
 @pytest.mark.parametrize("marker", ["cuda-parity", "record-golden"])
-def test_parity_markers_need_the_gemma_mount_dir(env, monkeypatch, marker, capsys):
-    with pytest.raises(ValueError, match="GEMMA_MOUNT_DIR"):
-        kaggle_run.build_kernel_files(BRANCH, SHA, marker, "u", 60, "n1")
+def test_gemma_markers_download_qwen_then_fetch_gemma_from_hugging_face(marker):
+    ns = load_script(script_of(marker))
+    (qwen,) = ns["DOWNLOAD"]
+    assert "scripts/download_model.py --model Qwen/Qwen3-0.6B" in qwen
+    assert "HF_TOKEN" not in qwen  # the Qwen download runs without the token
+    assert (
+        ns["GEMMA_FETCH"]
+        == "cd /tmp/nanoserve && /tmp/venv/bin/python -m scripts.kaggle_fetch_gemma"
+    )
+    assert ns["GEMMA_REFUSED"] == 16
+
+
+def test_parity_marker_command():
+    (command,) = load_script(script_of("cuda-parity"))["MAIN"]
+    assert '-m "cuda and parity"' in command
+    assert "NANOSERVE_REQUIRE_CUDA=1" in command
+
+
+@pytest.mark.parametrize("marker", ["cuda", "smoke"])
+def test_other_markers_download_nothing(marker):
+    ns = load_script(script_of(marker))
+    assert ns["DOWNLOAD"] == []
+    assert ns["GEMMA_FETCH"] is None
+
+
+@pytest.mark.parametrize("marker", ["cuda-parity", "record-golden"])
+def test_gemma_markers_build_without_any_mount_constant(env, monkeypatch, marker):
+    kaggle_run.build_kernel_files(BRANCH, SHA, marker, "u", 60, "n1")
     fake = FakeKaggle()
-    assert go(monkeypatch, fake, marker=marker) == 10
-    assert fake.calls == []
+    assert go(monkeypatch, fake, marker=marker) == 0
+    assert any("push" in c for c in fake.calls)
 
 
-def test_record_golden_marker_writes_to_working(monkeypatch):
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", "/kaggle/input/gemma")
+def test_record_golden_marker_writes_to_working():
     ns = load_script(script_of("record-golden"))
-    assert len(ns["DOWNLOAD"]) == 2
     main = ns["MAIN"]
     assert len(main) == 2
     for command, model in zip(main, ("Qwen/Qwen3-0.6B", "google/gemma-3-1b-it")):
@@ -521,6 +529,232 @@ def test_run_script_budget_split_caps_install(tmp_path):
     )
     text = (tmp_path / "run.log").read_text()
     assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 7
+
+
+# --- the Gemma download and the token --------------------------------------------------------
+
+FAKE_TOKEN = "hf_" + "Q7x" * 12  # built, so that this file holds no token-like literal either
+
+
+class FakeSecrets:
+    """A stand-in for Kaggle's ``kaggle_secrets`` module."""
+
+    def __init__(self, value=FAKE_TOKEN, error: Exception | None = None) -> None:
+        self.value, self.error = value, error
+        self.asked: list[str] = []
+        outer = self
+
+        class UserSecretsClient:
+            def get_secret(self, label):
+                outer.asked.append(label)
+                if outer.error is not None:
+                    raise outer.error
+                return outer.value
+
+        self.UserSecretsClient = UserSecretsClient
+
+
+@pytest.fixture
+def secrets(monkeypatch):
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+
+    def install(**kwargs):
+        fake = FakeSecrets(**kwargs)
+        monkeypatch.setitem(sys.modules, "kaggle_secrets", fake)
+        return fake
+
+    return install
+
+
+def test_run_py_holds_no_token_like_literal_and_reads_the_secret_at_run_time():
+    for marker in ("cuda", "cuda-parity", "record-golden", "smoke"):
+        source = script_of(marker)
+        assert not re.search(r"hf_[A-Za-z0-9]{10,}", source), marker
+        assert "api_" not in source.lower().replace("kaggle_api", "")
+        assert source.count('get_secret("HF_TOKEN")') == 1, marker
+        # the value is only bound inside functions, never at module level
+        tree = ast.parse(source)
+        module_assigns = [ast.unparse(n.value) for n in tree.body if isinstance(n, ast.Assign)]
+        assert not any("get_secret" in value for value in module_assigns)
+        assert not any("environ" in value for value in module_assigns)
+    # the kernel metadata carries it neither
+    meta = kaggle_run.build_kernel_files(BRANCH, SHA, "cuda-parity", "u", 60, "n1")
+    assert "HF_TOKEN" not in meta["kernel-metadata.json"]
+
+
+def test_the_token_is_never_written_to_a_command_or_a_file_by_run_py():
+    source = script_of("cuda-parity")
+    tree = ast.parse(source)
+    (read,) = [
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "read_hf_token"
+    ]
+    # read_hf_token logs the kind of failure, never the exception text or the value
+    logged = [
+        ast.unparse(n)
+        for n in ast.walk(read)
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "log"
+    ]
+    assert logged
+    assert all("error)" not in text.replace("type(error)", "") for text in logged)
+    # the only place HF_TOKEN goes into an environment is the one download call
+    env_uses = [
+        ast.unparse(n)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and any(k.arg == "HF_TOKEN" for k in n.keywords)
+    ]
+    assert len(env_uses) == 1
+    assert "os.environ[" not in source
+
+
+def test_token_reaches_the_fetch_command_only(tmp_path, secrets, monkeypatch):
+    fake = secrets()
+    # the fetch command checks the length of the token and reports nothing of its value; the
+    # main command sees no HF_TOKEN at all
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="true",
+        DOWNLOAD=['echo "download sees ${HF_TOKEN:-unset}"'],
+        GEMMA_FETCH='echo "fetch sees ${#HF_TOKEN} characters"',
+        MAIN=['echo "main sees ${HF_TOKEN:-unset}"'],
+    )
+    text = (tmp_path / "run.log").read_text()
+    assert fake.asked == ["HF_TOKEN"]
+    assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 0
+    assert "download sees unset" in text
+    assert f"fetch sees {len(FAKE_TOKEN)} characters" in text
+    assert "main sees unset" in text
+    assert FAKE_TOKEN not in text
+    assert "HF_TOKEN" not in __import__("os").environ  # not in this process either
+
+
+def test_a_token_that_reaches_the_log_is_scrubbed(tmp_path, secrets):
+    secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="true",
+        DOWNLOAD=[],
+        GEMMA_FETCH='echo "oops $HF_TOKEN"',
+        MAIN=["true"],
+    )
+    text = (tmp_path / "run.log").read_text()
+    assert FAKE_TOKEN not in text
+    assert "oops <redacted>" in text
+
+
+def test_a_missing_secret_exits_16_with_one_clear_line(tmp_path, secrets):
+    secrets(error=RuntimeError(f"no such secret, last token {FAKE_TOKEN}"))
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="echo probe-ran",
+        DOWNLOAD=[],
+        GEMMA_FETCH="echo fetch-ran",
+        MAIN=["echo main-ran"],
+    )
+    text = (tmp_path / "run.log").read_text()
+    assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 16
+    assert (tmp_path / "exit_code").read_text().strip() == "16"
+    assert "the Kaggle secret HF_TOKEN is missing" in text
+    assert "RuntimeError" in text  # the kind of failure, not its text
+    assert FAKE_TOKEN not in text
+    for later in ("fetch-ran", "probe-ran", "main-ran"):
+        assert f"\n{later}\n" not in text  # the line a command prints, not its echo in the log
+
+
+def test_an_empty_secret_counts_as_missing(tmp_path, secrets):
+    secrets(value="")
+    exec_script(
+        tmp_path, INSTALL=["true"], PROBE="true", DOWNLOAD=[], GEMMA_FETCH="true", MAIN=["true"]
+    )
+    assert kaggle_run.check_run_log((tmp_path / "run.log").read_text(), "d" * 32, SHA) == 16
+
+
+def test_a_refused_download_exits_16(tmp_path, secrets):
+    secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="echo probe-ran",
+        DOWNLOAD=[],
+        GEMMA_FETCH="exit 16",
+        MAIN=["echo main-ran"],
+    )
+    text = (tmp_path / "run.log").read_text()
+    assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 16
+    assert "\nmain-ran\n" not in text and "\nprobe-ran\n" not in text
+
+
+def test_another_download_failure_is_a_setup_failure(tmp_path, secrets):
+    secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="true",
+        DOWNLOAD=[],
+        GEMMA_FETCH="exit 1",
+        MAIN=["echo main-ran"],
+    )
+    text = (tmp_path / "run.log").read_text()
+    assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 6
+    assert "\nmain-ran\n" not in text
+
+
+def test_a_failing_qwen_download_never_asks_for_the_secret(tmp_path, secrets):
+    fake = secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="true",
+        DOWNLOAD=["exit 1"],
+        GEMMA_FETCH="true",
+        MAIN=["true"],
+    )
+    assert kaggle_run.check_run_log((tmp_path / "run.log").read_text(), "d" * 32, SHA) == 6
+    assert fake.asked == []
+
+
+def test_the_gemma_download_runs_before_the_probe_and_the_command(tmp_path, secrets):
+    secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["echo step-install"],
+        PROBE="echo step-probe",
+        DOWNLOAD=["echo step-qwen"],
+        GEMMA_FETCH="echo step-gemma",
+        MAIN=["echo step-main"],
+    )
+    text = (tmp_path / "run.log").read_text()
+    # the line a command prints, not its echo in the log
+    steps = [
+        text.index(f"\nstep-{name}\n") for name in ("install", "qwen", "gemma", "probe", "main")
+    ]
+    assert steps == sorted(steps)
+    assert kaggle_run.check_run_log(text, "d" * 32, SHA) == 0
+
+
+def test_the_gemma_download_shares_the_download_budget(tmp_path, secrets):
+    secrets()
+    exec_script(
+        tmp_path,
+        INSTALL=["true"],
+        PROBE="true",
+        DOWNLOAD=[],
+        GEMMA_FETCH="sleep 60",
+        MAIN=["true"],
+        DOWNLOAD_CAP_S=1,
+    )
+    assert kaggle_run.check_run_log((tmp_path / "run.log").read_text(), "d" * 32, SHA) == 7
+
+
+def test_the_exit_code_table_documents_16():
+    doc = kaggle_run.__doc__
+    assert "- 16:" in doc
+    assert "HF_TOKEN" in doc
+    assert kaggle_run.GEMMA_REFUSED_EXIT == 16
+    taken = {int(m) for m in re.findall(r"^- (\d+)(?: to \d+)?:", doc, re.MULTILINE)}
+    assert {10, 11, 12, 13, 14, 15} <= taken
 
 
 # --- the local flow ---------------------------------------------------------------------------
@@ -681,8 +915,7 @@ def test_measure_properties_printed(env, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("marker", ["cuda", "cuda-parity"])
-def test_pytest_commands_use_junit_xunit1(monkeypatch, marker):
-    monkeypatch.setattr(kaggle_run, "GEMMA_MOUNT_DIR", "/kaggle/input/gemma")
+def test_pytest_commands_use_junit_xunit1(marker):
     (command,) = load_script(script_of(marker))["MAIN"]
     assert "-o junit_family=xunit1" in command
 

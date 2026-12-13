@@ -4,8 +4,8 @@
 
 It prints what the T4 session looks like, so that the numbers in the ledger come from the log
 and not from memory: the environment (Python, torch, its CUDA build and architectures, Triton,
-the GPU), the ``/kaggle/input`` tree, a file-by-file check of the attached Gemma against the
-sha256 manifest in ``scripts/kaggle_run.py``, and, when the Gemma mount exists, one float16
+the GPU), the ``/kaggle/input`` tree, a file-by-file check of the downloaded Gemma against the
+sha256 manifest in ``scripts/kaggle_run.py``, and, when Gemma was downloaded, one float16
 prefill of a prompt past Gemma's 512-token window with ``isfinite`` of the final hidden states
 and of the last row's logits (Gemma 3 has been reported to overflow float16; the model's forward
 does not expose per-layer outputs, so this sees the last layer's output, not an intermediate
@@ -118,53 +118,26 @@ def print_input_tree() -> None:
         print(line)
 
 
-def _candidate_mounts() -> list[Path]:
-    root = Path(INPUT_ROOT)
-    if not root.is_dir():
-        return []
-    return sorted({p.parent for p in root.rglob("model.safetensors")})
-
-
 def check_gemma() -> Path | None:
-    """Print the manifest check; return the mount directory when it exists, else None."""
-    print("== Gemma mount ==")
-    if kaggle_run.GEMMA_MODEL_VERSION is None:
-        print(
-            "Gemma checks skipped: GEMMA_MODEL_VERSION is not set, so no model source is attached"
-        )
-        return None
-    mount_dir = kaggle_run.GEMMA_MOUNT_DIR
-    if mount_dir is None:
-        print(
-            "GEMMA_MOUNT_DIR is not set; directories under the input root with a model.safetensors:"
-        )
-        candidates = _candidate_mounts()
-        for candidate in candidates:
-            print(f"  {candidate}")
-        if len(candidates) != 1:
-            return None
-        # The mount path is unknowable before the first run: check the one that is there.
-        print(f"using discovered mount {candidates[0]}")
-        mount_dir = str(candidates[0])
-    mount = Path(mount_dir)
-    if not mount.is_dir():
-        print(f"Gemma mount {mount} not found; directories with a model.safetensors:")
-        for candidate in _candidate_mounts():
-            print(f"  {candidate}")
+    """Print the manifest check; return the Gemma directory when it exists, else None."""
+    print("== Gemma download ==")
+    directory = Path(kaggle_run.GEMMA_DIR)
+    if not directory.is_dir():
+        print(f"Gemma checks skipped: {directory} does not exist (this marker downloads no Gemma)")
         return None
     manifest = kaggle_run.GEMMA_MANIFEST
     if not manifest:
-        print("GEMMA_MANIFEST is empty: nothing to compare the mount with")
-    for name, status in compare_manifest(mount, manifest).items():
+        print("GEMMA_MANIFEST is empty: nothing to compare the download with")
+    for name, status in compare_manifest(directory, manifest).items():
         print(f"{status} {name}")
-    count = count_model_safetensors(mount)
+    count = count_model_safetensors(directory)
     print(f"exactly one model.safetensors: {'yes' if count == 1 else 'NO'} ({count} found)")
-    extra = sorted(str(p.relative_to(mount)) for p in mount.rglob("*") if p.is_file())
-    print(f"files in the mount not in the manifest: {[n for n in extra if n not in manifest]}")
-    return mount
+    extra = sorted(str(p.relative_to(directory)) for p in directory.rglob("*") if p.is_file())
+    print(f"files in the directory not in the manifest: {[n for n in extra if n not in manifest]}")
+    return directory
 
 
-def fp16_prefill(mount: Path) -> None:
+def fp16_prefill(model_dir: Path) -> None:
     """One float16 prefill of a prompt past the window; log whether the outputs are finite."""
     import torch
 
@@ -176,7 +149,7 @@ def fp16_prefill(mount: Path) -> None:
     from nanoserve.kv import KVCache
     from nanoserve.model import build_model
 
-    model, config, _ = build_model(str(mount), device="cuda", dtype=torch.float16)
+    model, config, _ = build_model(str(model_dir), device="cuda", dtype=torch.float16)
     ids = prompt_ids()
     n = len(ids)
     num_blocks = -(-n // BLOCK_SIZE) + 1
@@ -219,11 +192,11 @@ def _section(name: str, step: Callable[[], object]) -> object:
 def main(argv: Sequence[str] | None = None) -> int:
     _section("environment", print_environment)
     _section("input tree", print_input_tree)
-    mount = _section("gemma mount", check_gemma)
-    if isinstance(mount, Path):
-        _section("fp16 prefill", lambda: fp16_prefill(mount))
+    directory = _section("gemma download", check_gemma)
+    if isinstance(directory, Path):
+        _section("fp16 prefill", lambda: fp16_prefill(directory))
     else:
-        print("FP16 prefill skipped: no Gemma mount")
+        print("FP16 prefill skipped: no Gemma download")
     print("probe done")
     return 0
 
