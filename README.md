@@ -8,7 +8,7 @@
 <p align="center">A small LLM inference engine with a paged KV cache, continuous batching, and token streaming.</p>
 
 <p align="center">
-  <a href="https://github.com/sourav-dhar/nanoserve/actions/workflows/ci.yml"><img src="https://github.com/sourav-dhar/nanoserve/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/daharalabs/nanoserve/actions/workflows/ci.yml"><img src="https://github.com/daharalabs/nanoserve/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
 </p>
@@ -77,15 +77,15 @@ flowchart LR
 
 | Session | Goal | Status | PRs |
 |---|---|---|---|
-| S01 | Bootstrap repo, CI, SDLC, README framework | ✅ done | [#34](https://github.com/sourav-dhar/nanoserve/pull/34), [#35](https://github.com/sourav-dhar/nanoserve/pull/35) |
-| S02 | Config, utils, env report, tokenizer, streaming | ✅ done | [#36](https://github.com/sourav-dhar/nanoserve/pull/36), [#37](https://github.com/sourav-dhar/nanoserve/pull/37), [#38](https://github.com/sourav-dhar/nanoserve/pull/38) |
-| S03 | Paged KV cache and reference attention | ✅ done | [#39](https://github.com/sourav-dhar/nanoserve/pull/39), [#40](https://github.com/sourav-dhar/nanoserve/pull/40), [#41](https://github.com/sourav-dhar/nanoserve/pull/41) |
-| S04 | Loader, layers, Qwen3 forward, HF parity | ✅ done | [#42](https://github.com/sourav-dhar/nanoserve/pull/42), [#43](https://github.com/sourav-dhar/nanoserve/pull/43) |
-| S05 | Gemma 3 1B with real sliding window | ✅ done | [#44](https://github.com/sourav-dhar/nanoserve/pull/44), [#45](https://github.com/sourav-dhar/nanoserve/pull/45) |
-| S06 | Scheduler and sampler | ✅ done | [#46](https://github.com/sourav-dhar/nanoserve/pull/46), [#47](https://github.com/sourav-dhar/nanoserve/pull/47), [#48](https://github.com/sourav-dhar/nanoserve/pull/48) |
-| S07 | Engine step loop and golden regression | ✅ done | [#49](https://github.com/sourav-dhar/nanoserve/pull/49), [#50](https://github.com/sourav-dhar/nanoserve/pull/50) |
-| S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/sourav-dhar/nanoserve/pull/51), [#52](https://github.com/sourav-dhar/nanoserve/pull/52), [#53](https://github.com/sourav-dhar/nanoserve/pull/53), [#55](https://github.com/sourav-dhar/nanoserve/pull/55) |
-| S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/sourav-dhar/nanoserve/pull/56), [#57](https://github.com/sourav-dhar/nanoserve/pull/57) |
+| S01 | Bootstrap repo, CI, SDLC, README framework | ✅ done | [#34](https://github.com/daharalabs/nanoserve/pull/34), [#35](https://github.com/daharalabs/nanoserve/pull/35) |
+| S02 | Config, utils, env report, tokenizer, streaming | ✅ done | [#36](https://github.com/daharalabs/nanoserve/pull/36), [#37](https://github.com/daharalabs/nanoserve/pull/37), [#38](https://github.com/daharalabs/nanoserve/pull/38) |
+| S03 | Paged KV cache and reference attention | ✅ done | [#39](https://github.com/daharalabs/nanoserve/pull/39), [#40](https://github.com/daharalabs/nanoserve/pull/40), [#41](https://github.com/daharalabs/nanoserve/pull/41) |
+| S04 | Loader, layers, Qwen3 forward, HF parity | ✅ done | [#42](https://github.com/daharalabs/nanoserve/pull/42), [#43](https://github.com/daharalabs/nanoserve/pull/43) |
+| S05 | Gemma 3 1B with real sliding window | ✅ done | [#44](https://github.com/daharalabs/nanoserve/pull/44), [#45](https://github.com/daharalabs/nanoserve/pull/45) |
+| S06 | Scheduler and sampler | ✅ done | [#46](https://github.com/daharalabs/nanoserve/pull/46), [#47](https://github.com/daharalabs/nanoserve/pull/47), [#48](https://github.com/daharalabs/nanoserve/pull/48) |
+| S07 | Engine step loop and golden regression | ✅ done | [#49](https://github.com/daharalabs/nanoserve/pull/49), [#50](https://github.com/daharalabs/nanoserve/pull/50) |
+| S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/daharalabs/nanoserve/pull/51), [#52](https://github.com/daharalabs/nanoserve/pull/52), [#53](https://github.com/daharalabs/nanoserve/pull/53), [#55](https://github.com/daharalabs/nanoserve/pull/55) |
+| S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/daharalabs/nanoserve/pull/56), [#57](https://github.com/daharalabs/nanoserve/pull/57) |
 | S10 | CUDA path, Triton decode kernel, Kaggle runner | ⏳ todo | — |
 | S11 | Container, Modal runner, A100 baseline | ⏳ todo | — |
 | S12 | Docs, figures, explainer media, tag v0.1.0 | ⏳ todo | — |
@@ -382,7 +382,7 @@ Kaggle, Modal and container paths are not built yet; their sections will be adde
 <summary>Mac (Apple Silicon, MPS)</summary>
 
 ```bash
-git clone https://github.com/sourav-dhar/nanoserve.git
+git clone https://github.com/daharalabs/nanoserve.git
 cd nanoserve
 uv sync --extra dev
 make test        # CPU tests
