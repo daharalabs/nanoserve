@@ -135,8 +135,8 @@ def test_render_progress_table_and_links():
     out = render_progress(progress)
     assert out.startswith("**v0.1**\n\n| Session | Goal | Status | PRs |\n|---|---|---|---|\n")
     assert (
-        "| S01 | Boot | ✅ done | [#34](https://github.com/sourav-dhar/nanoserve/pull/34), "
-        "[#40](https://github.com/sourav-dhar/nanoserve/pull/40) |"
+        "| S01 | Boot | ✅ done | [#34](https://github.com/daharalabs/nanoserve/pull/34), "
+        "[#40](https://github.com/daharalabs/nanoserve/pull/40) |"
     ) in out
     assert "| S02 | Next | 🚧 in progress | — |" in out
     assert "| S03 | Later | ⏳ todo | — |" in out

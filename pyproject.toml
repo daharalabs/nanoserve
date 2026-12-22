@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/sourav-dhar/nanoserve"
+Homepage = "https://github.com/daharalabs/nanoserve"
 
 [project.optional-dependencies]
 bench = [
