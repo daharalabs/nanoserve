@@ -1,19 +1,24 @@
-"""Golden greedy token ids of the real models (Qwen3-0.6B, Gemma 3 1B) on CPU and MPS.
+"""Golden greedy token ids of the real models (Qwen3-0.6B, Gemma 3 1B) on CPU, MPS and the T4.
 
 The ids live in ``tests/golden/<model>.<device>.<dtype>.json`` and are recorded by
 ``scripts/record_golden.py`` (regenerated only on purpose). They are exact only on the machine and
 the torch and transformers versions named in each file's ``machine_note``: another machine or
 version that changes an id means re-record, not loosen. Each pair's cases ran in ONE engine
-together, so the tests run them together as well (MPS BF16 depends on the batch).
+together, so the tests run them together as well (MPS BF16 depends on the batch). A CUDA file
+also carries an ``env`` entry (torch, CUDA, Triton, GPU, driver); a mismatch names every field
+that differs from the running host. The CUDA files gate the reference backend (D12); the Triton
+backend's ids are only reported against them (``test_triton_ids_against_golden_report``).
 
 Real-model tests carry ``parity`` and run with ``make test-golden``; a missing checkpoint or
 golden file is a setup ERROR with the command, never a skip. MPS cases carry ``mps`` and pass
-``device="mps"`` explicitly. ``test_golden_files_cover_every_case`` reads the JSON files only,
-has no ``parity`` marker and is the one golden test that runs in CI.
+``device="mps"`` explicitly; CUDA cases carry ``cuda`` and run only on the T4. The tests that read
+the JSON files only (``test_golden_files_cover_every_case``, ``test_every_golden_file_has_a_pair``)
+have no ``parity`` marker and run in CI.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 
@@ -37,14 +42,17 @@ from scripts.record_golden import (
     hf_greedy_ids,
     run_engine,
 )
+from tests import golden_helpers
 from tests.engine_helpers import write_tiny_engine_checkpoint
 from tests.golden_helpers import (
-    DTYPE_OF,
     GEMMA,
     QWEN,
     RECORD,
     checkpoint,
     engine_config,
+    env_differences,
+    first_difference,
+    golden_dtype,
     read_golden,
 )
 
@@ -53,7 +61,12 @@ PAIRS = [
     pytest.param(QWEN, "mps", id="qwen3-mps", marks=pytest.mark.mps),
     pytest.param(GEMMA, "cpu", id="gemma3-cpu"),
     pytest.param(GEMMA, "mps", id="gemma3-mps", marks=pytest.mark.mps),
+    pytest.param(QWEN, "cuda", id="qwen3-cuda", marks=pytest.mark.cuda),
+    pytest.param(GEMMA, "cuda", id="gemma3-cuda", marks=pytest.mark.cuda),
 ]
+PAIR_KEYS = [pair.values for pair in PAIRS]  # (model, device) of every committed golden file
+CUDA_PAIRS = [pair for pair in PAIRS if pair.values[1] == "cuda"]
+TAG = {QWEN: "qwen3", GEMMA: "gemma3"}
 SCHEMA_KEYS = {
     "model",
     "device",
@@ -109,6 +122,8 @@ def test_golden_ids_match(model, device):
     golden = read_golden(model, device)
     tokenizer = Tokenizer(checkpoint(model))
     note = f" (recorded on: {golden['machine_note']})"
+    if device == "cuda" and (differing := env_differences(golden)):
+        note += f" (the environment differs from this host: {differing})"
     for case in golden["cases"]:  # the tokenizer must not have drifted
         if "messages" in case:
             ids = tokenizer.apply_chat_template(case["messages"])
@@ -143,7 +158,7 @@ def test_chat_case_stops_on_an_eos_id(model, device):
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("device", ["cpu", "mps"])
+@pytest.mark.parametrize("device", ["cpu", "mps", "cuda"])
 def test_gemma_prompts_have_one_bos(device):
     """The stored ids of the text and chat cases start with exactly one BOS (reads the file only,
     so no device is touched)."""
@@ -174,49 +189,125 @@ def test_engine_matches_hf_greedy_fp32_cpu(model):
 
 
 def test_golden_files_cover_every_case():
-    """CI-safe: the four files exist, parse, hold the schema, and cover every case."""
-    for model in (QWEN, GEMMA):
+    """CI-safe: the six files exist, parse, hold the schema, and cover every case."""
+    for model, device in PAIR_KEYS:
         specs = case_specs(model)
-        for device, dtype in DTYPE_OF.items():
-            path = golden_path(model, device, dtype)
-            assert path.is_file(), f"{path} is missing; record it with " + RECORD.format(
-                model=model, device=device
-            )
-            golden = json.loads(path.read_text())
-            check_schema(golden)
-            assert (golden["model"], golden["device"], golden["dtype"]) == (model, device, dtype)
-            assert golden["batch"] == "all cases submitted together"
-            assert golden["machine_note"] and golden["torch"] and golden["transformers"]
-            assert golden["engine"] == RECORDED_ENGINE, path.name
-            assert golden["max_tokens"] == MAX_TOKENS, path.name
-            if device == "cpu":
-                assert golden["hf_match_len"] >= MIN_HF_MATCH
-            else:
-                assert golden["hf_match_len"] is None
-            assert [c["name"] for c in golden["cases"]] == [s["name"] for s in specs]
-            for case, spec in zip(golden["cases"], specs, strict=True):
-                assert CASE_KEYS <= set(case), (path.name, case["name"])
-                for key in ("messages", "prompt_text"):
-                    assert case.get(key) == spec.get(key), (path.name, case["name"], key)
-                assert case["max_tokens"] == spec["max_tokens"]
-                assert case["prompt_token_ids"] and case["output_token_ids"]
-                assert case["finish_reason"] in ("stop", "length")
-                assert len(case["output_token_ids"]) <= case["max_tokens"]
-                if case["finish_reason"] == "length":
-                    assert len(case["output_token_ids"]) == case["max_tokens"]
+        dtype = golden_dtype(model, device)
+        path = golden_path(model, device, dtype)
+        assert path.is_file(), f"{path} is missing; record it with " + RECORD.format(
+            model=model, device=device
+        )
+        golden = json.loads(path.read_text())
+        check_schema(golden)
+        assert (golden["model"], golden["device"], golden["dtype"]) == (model, device, dtype)
+        assert golden["batch"] == "all cases submitted together"
+        assert golden["machine_note"] and golden["torch"] and golden["transformers"]
+        assert golden["engine"] == RECORDED_ENGINE, path.name
+        assert golden["max_tokens"] == MAX_TOKENS, path.name
+        if device == "cpu":
+            assert golden["hf_match_len"] >= MIN_HF_MATCH
+        else:
+            assert golden["hf_match_len"] is None
+        assert [c["name"] for c in golden["cases"]] == [s["name"] for s in specs]
+        for case, spec in zip(golden["cases"], specs, strict=True):
+            assert CASE_KEYS <= set(case), (path.name, case["name"])
+            for key in ("messages", "prompt_text"):
+                assert case.get(key) == spec.get(key), (path.name, case["name"], key)
+            assert case["max_tokens"] == spec["max_tokens"]
+            assert case["prompt_token_ids"] and case["output_token_ids"]
+            assert case["finish_reason"] in ("stop", "length")
+            assert len(case["output_token_ids"]) <= case["max_tokens"]
+            if case["finish_reason"] == "length":
+                assert len(case["output_token_ids"]) == case["max_tokens"]
 
 
-@pytest.mark.parametrize("device", ["cpu", "mps"])
+def test_every_golden_file_has_a_pair():
+    """CI-safe: ``PAIRS`` and ``tests/golden`` name the same files, so a file nobody tests and a
+    pair without a file both fail."""
+    on_disk = {path.name for path in golden_path(QWEN, "cpu", "x").parent.glob("*.json")}
+    paired = {
+        golden_path(model, device, golden_dtype(model, device)).name for model, device in PAIR_KEYS
+    }
+    assert on_disk == paired
+    assert len(PAIR_KEYS) == len(set(PAIR_KEYS)), "a pair is listed twice"
+
+
+def test_first_difference():
+    assert first_difference([1, 2, 3], [1, 2, 3]) is None
+    assert first_difference([1, 2, 3], [1, 9, 3]) == 1
+    assert first_difference([1, 2, 3], [1, 2]) == 2  # one is a prefix of the other
+    assert first_difference([1, 2], [1, 2, 3]) == 2
+    assert first_difference([], [4]) == 0
+
+
+def test_env_differences_names_every_field_that_differs(monkeypatch):
+    env = {
+        "torch": "2.15.0+cu132",
+        "cuda": "13.2",
+        "triton": "3.9.0",
+        "gpu": "Tesla T4",
+        "driver": "580",
+    }
+    monkeypatch.setattr(golden_helpers, "cuda_env", lambda: dict(env))
+    assert env_differences({"env": dict(env)}) == ""
+    assert env_differences({}) == ""
+    host_changed = {**env, "driver": "999", "triton": "4.0"}
+    monkeypatch.setattr(golden_helpers, "cuda_env", lambda: host_changed)
+    message = env_differences({"env": env})
+    assert "driver: recorded '580', this host '999'" in message
+    assert "triton: recorded '3.9.0', this host '4.0'" in message
+    assert "gpu" not in message
+
+
+@pytest.mark.parametrize("device", ["cpu", "mps", "cuda"])
 def test_gemma_golden_prompts_start_with_one_bos_id(device):
     """CI-safe, weights-free: every stored Gemma prompt starts with exactly one BOS id (2), so a
     doubled BOS (a chat rendered to text and encoded again) is caught without the tokenizer.
     ``test_gemma_prompts_have_one_bos`` is the tokenizer-based variant and needs the weights."""
-    path = golden_path(GEMMA, device, DTYPE_OF[device])
+    path = golden_path(GEMMA, device, golden_dtype(GEMMA, device))
     golden = json.loads(path.read_text())
     for case in golden["cases"]:
         ids = case["prompt_token_ids"]
         assert ids[0] == GEMMA_BOS_ID, f"{case['name']}: does not start with BOS"
         assert ids.count(GEMMA_BOS_ID) == 1, f"{case['name']}: BOS appears more than once"
+
+
+@functools.cache
+def triton_run(model: str) -> list[tuple[list[int], str | None]]:
+    """The recorded batch run of the CUDA golden pair with the Triton backend (once per model)."""
+    golden = read_golden(model, "cuda")
+    cases = golden["cases"]
+    config = dataclasses.replace(engine_config(model, "cuda", golden), attention_backend="triton")
+    return run_engine(
+        config,
+        [case["prompt_token_ids"] for case in cases],
+        [case["max_tokens"] for case in cases],
+    )
+
+
+@pytest.mark.cuda
+@pytest.mark.parity
+@pytest.mark.parametrize("model", [QWEN, GEMMA], ids=["qwen3", "gemma3"])
+def test_triton_ids_against_golden_report(model, record_property):
+    """D12: the Triton backend's greedy ids against the reference's golden file, REPORTED and not
+    asserted (two correct kernels can differ at a near-tie in FP16; the bound is D13b's
+    teacher-forced test). For each case the properties say whether the ids and the finish reason
+    match in full, and the first differing step when they do not; the totals say how many cases
+    match. The only assertion is that the run covered every case."""
+    golden = read_golden(model, "cuda")
+    results = triton_run(model)
+    assert len(results) == len(golden["cases"])
+    tag = TAG[model]
+    matching = 0
+    for case, (ids, reason) in zip(golden["cases"], results, strict=True):
+        step = first_difference(case["output_token_ids"], ids)
+        same = step is None and reason == case["finish_reason"]
+        matching += same
+        record_property(f"measure_triton_golden_match_{tag}_{case['name']}", int(same))
+        if step is not None:
+            record_property(f"measure_triton_golden_first_diff_{tag}_{case['name']}", step)
+    record_property(f"measure_triton_golden_cases_matching_{tag}", matching)
+    record_property(f"measure_triton_golden_cases_run_{tag}", len(results))
 
 
 def test_check_hf_matches_refuses_short_matches():
@@ -275,7 +366,7 @@ def test_hf_oracle_stops_on_the_engines_eos_ids(monkeypatch, tmp_path):
 
 def test_golden_env_key():
     """The schema accepts ``env`` and requires it for a cuda file."""
-    base = json.loads(golden_path(QWEN, "cpu", DTYPE_OF["cpu"]).read_text())
+    base = json.loads(golden_path(QWEN, "cpu", golden_dtype(QWEN, "cpu")).read_text())
     check_schema(base)  # a file without env is a valid cpu file
     env = {"torch": "2.15.0", "cuda": "13.2", "triton": "3.9.0", "gpu": "Tesla T4", "driver": "580"}
     check_schema({**base, "env": env})  # env is accepted on any device
