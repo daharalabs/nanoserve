@@ -414,17 +414,22 @@ tree. Then pick a marker:
 
 ```bash
 git push -u origin my-branch
-make kaggle-cuda BRANCH=my-branch           # the CUDA tests that use the tiny checkpoints
+make kaggle-cuda BRANCH=my-branch           # every test marked cuda that is not a parity test
 make kaggle-cuda-parity BRANCH=my-branch    # the real Qwen3 and Gemma 3 checks on the GPU
 make kaggle-smoke BRANCH=my-branch          # the server smoke test on CUDA, Triton backend
 make kaggle-record-golden BRANCH=my-branch  # record the greedy ids of both real models
 ```
 
 `BRANCH` defaults to the branch you have checked out. The first two targets run pytest with
-`-m "cuda and not parity"` and `-m "cuda and parity"`; a test marked `cuda` fails on the kernel
-when CUDA is missing instead of being skipped. The script waits for the kernel, which can queue
-for a long time on the free tier, and gives up after the timeout plus a margin for the queue
-(`--timeout-min`, 60 by default). It downloads the output into `artifacts/kaggle/<slug>/`, where
+`-m "cuda and not parity"` and `-m "cuda and parity"`. On the Kaggle kernel a test marked `cuda`
+fails when the kernel has no CUDA device, instead of being skipped as it is on your Mac. The
+first marker covers every such test that is not a parity test: the Triton kernel, the sampler,
+the imports and the engine tests, not only those that use the tiny checkpoints.
+
+The script waits for the kernel, which can queue for a long time on the free tier, and gives up
+after the timeout plus a margin for the queue (`--timeout-min`, 60 by default). It measures that
+time on the wall clock, so it counts the time the Mac sleeps: after a wake-up it looks at the
+status once more and gives up if the time has run out. It downloads the output into `artifacts/kaggle/<slug>/`, where
 `<slug>` is the branch name in lowercase, with every run of other characters turned into `-`,
 followed by the marker. `run.log` in that directory is the full log, and `junit.xml` holds the
 values that the tests record as `measure_*` properties. The script accepts the log only if it

@@ -65,7 +65,8 @@ MARKERS = ("cuda", "cuda-parity", "record-golden", "smoke", "bench")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _NONCE_RE = re.compile(r"^[0-9A-Za-z]{1,64}$")
-TITLE_MAX = 50  # Kaggle's title limit as documented; the probe run confirms it
+# Kaggle's title limit as documented. The probe run measured only that a 36-character title is accepted.
+TITLE_MAX = 50
 
 # The torch of the lock (uv.lock), installed from a PyTorch CUDA wheel index. A test keeps the
 # version equal to the lock's.
@@ -159,7 +160,9 @@ def run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
 
 
 def clock() -> float:
-    return time.monotonic()
+    # Wall time, not time.monotonic(): the monotonic clock stands still while the Mac sleeps, so
+    # the deadline of ``_wait`` never fired after a closed lid (2026-12-07).
+    return time.time()
 
 
 def sleep(seconds: float) -> None:

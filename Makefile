@@ -87,6 +87,7 @@ secrets:
 # log into artifacts/kaggle/<branch>-<marker>/. Push the branch first. ENV_FILE holds
 # KAGGLE_API_TOKEN and KAGGLE_USERNAME (the account's user name, not a secret). The T4 session
 # counts against the weekly Kaggle GPU quota; see the S10 plan for the budget.
+# kaggle-cuda runs every test marked cuda that is not a parity test (kernel, sampler, imports, engine).
 # kaggle-cuda-parity and kaggle-record-golden attach the private Kaggle dataset
 # KAGGLE_USERNAME/nanoserve-gemma-3-1b-it (the eight files of google/gemma-3-1b-it) to the kernel;
 # the kernel links it and checks the sha256 of each file. If it is not attached or not found under

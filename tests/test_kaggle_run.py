@@ -151,6 +151,14 @@ def test_slug():
     assert kaggle_run.kernel_slug("Fix//A_b..c", "smoke") == "fix-a-b-c-smoke"
 
 
+def test_clock_is_wall_time_so_the_deadline_fires_after_the_mac_sleeps(monkeypatch):
+    # time.monotonic() stands still while macOS sleeps, so a deadline built on it never fires
+    # after a closed lid (seen on 2026-12-07); the wall clock keeps running.
+    monkeypatch.setattr(kaggle_run.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(kaggle_run.time, "monotonic", lambda: 5.0)
+    assert kaggle_run.clock() == 1000.0
+
+
 def test_title_too_long_rejected(env, monkeypatch):
     long_branch = "feat/" + "x" * 60
     with pytest.raises(ValueError, match="characters"):
