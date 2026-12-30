@@ -11,9 +11,15 @@ A subclass sets the class attribute ``name`` (used in error messages) and ``self
 
 from __future__ import annotations
 
+import importlib.util
+
 import torch
 
-from nanoserve.attention import AttentionMetadata
+from nanoserve.attention import (
+    AttentionMetadata,
+    paged_attention_reference,
+    paged_attention_triton,
+)
 from nanoserve.kv import KVCache
 from nanoserve.model.layers import _ACCEPTED_INTEGER_DTYPES, _is_integer_dtype, linear
 from nanoserve.model.loader import ModelConfig
@@ -22,14 +28,32 @@ _BACKENDS = ("reference", "triton")
 _MAX_PROBLEMS_SHOWN = 5
 
 
-def _check_attention_backend(attention_backend: str) -> None:
-    """Raise for any backend but ``"reference"``; ``build_model`` calls it before loading."""
+def _check_attention_backend(attention_backend: str, device: str) -> None:
+    """Raise unless ``attention_backend`` can run on ``device``.
+
+    ``"reference"`` runs anywhere. ``"triton"`` needs a CUDA device (any string torch reads as
+    one, such as ``"cuda:0"``: ``ValueError`` otherwise) and an installed Triton
+    (``ImportError`` naming the ``triton`` extra; found with ``find_spec``, so Triton is not
+    imported here). Any other name raises ``ValueError`` listing both. ``build_model`` calls it
+    on the resolved device before the checkpoint is located, and the constructor calls it again.
+    """
+    if attention_backend == "reference":
+        return
     if attention_backend == "triton":
-        raise NotImplementedError(
-            "the Triton attention backend arrives in S10; use attention_backend='reference'"
-        )
-    if attention_backend not in _BACKENDS:
-        raise ValueError(f"unknown attention_backend {attention_backend!r}; expected 'reference'")
+        device_type = torch.device(device).type
+        if device_type != "cuda":
+            raise ValueError(
+                f"attention_backend 'triton' needs a cuda device, but the device is {device!r}"
+            )
+        if importlib.util.find_spec("triton") is None:
+            raise ImportError(
+                "attention_backend 'triton' needs the triton package: install the 'triton' "
+                "extra (uv sync --extra triton)"
+            )
+        return
+    raise ValueError(
+        f"unknown attention_backend {attention_backend!r}; expected 'reference' or 'triton'"
+    )
 
 
 class PagedCausalLM:
@@ -49,9 +73,12 @@ class PagedCausalLM:
 
     ``self.weights`` is a shallow copy: the caller's dict is never changed.
 
-    ``attention_backend`` is ``"reference"``, the plain-PyTorch paged attention.
-    ``"triton"`` is reserved for S10 and raises ``NotImplementedError``; anything else
-    raises ``ValueError``.
+    ``attention_backend`` is ``"reference"``, the plain-PyTorch paged attention, or
+    ``"triton"``, the paged-decode kernel on CUDA (``_check_attention_backend`` raises
+    ``ValueError`` on another device or name and ``ImportError`` without Triton). With
+    ``"triton"``, a forward whose batch holds any prefill row still runs the reference for
+    the whole step; only a pure decode step launches the kernel, and it then needs the
+    ``block_tables`` and ``seq_lens`` that ``forward`` is given.
 
     A subclass sets ``name``, implements ``_expected_shapes`` and ``forward``, overrides
     ``_final_norm``, and sets ``self.scale`` (the constructor here leaves it to the subclass).
@@ -67,7 +94,7 @@ class PagedCausalLM:
         dtype: torch.dtype,
         attention_backend: str = "reference",
     ) -> None:
-        _check_attention_backend(attention_backend)
+        _check_attention_backend(attention_backend, device)
         self.config = config
         self.device = device
         self.dtype = dtype
@@ -93,6 +120,41 @@ class PagedCausalLM:
     ) -> torch.Tensor:
         """Run every layer over a flat batch and return the last layer's hidden states."""
         raise NotImplementedError
+
+    def _attention(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        kv_cache: KVCache,
+        layer: int,
+        meta: AttentionMetadata,
+        *,
+        sliding_window: int | None,
+        block_tables: torch.Tensor | None,
+        seq_lens: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """One layer's paged attention through the backend chosen at construction.
+
+        The reference backend ignores ``block_tables`` and ``seq_lens``. The Triton backend
+        passes them on; it falls back to the reference itself for a step with a prefill row.
+        """
+        if self.attention_backend == "triton":
+            return paged_attention_triton(
+                q,
+                k,
+                v,
+                kv_cache,
+                layer,
+                meta,
+                self.scale,
+                sliding_window=sliding_window,
+                block_tables=block_tables,
+                seq_lens=seq_lens,
+            )
+        return paged_attention_reference(
+            q, k, v, kv_cache, layer, meta, self.scale, sliding_window=sliding_window
+        )
 
     def _checked_weights(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         config = self.config

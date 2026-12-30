@@ -10,7 +10,17 @@ import dataclasses
 
 import pytest
 import torch
-from paged_helpers import HEAD_CASE_IDS, HEAD_CASES, build_batch, dense_oracle
+from paged_helpers import (
+    HEAD_CASE_IDS,
+    HEAD_CASES,
+    MALFORMED,
+    WINDOW_CASES,
+    WINDOW_HEAD_CASES,
+    WINDOW_HEAD_IDS,
+    build_batch,
+    dense_oracle,
+    window_specs,
+)
 
 from nanoserve.attention import AttentionMetadata, paged_attention_reference
 from nanoserve.config import default_dtype
@@ -188,97 +198,6 @@ def test_attention_metadata_num_seqs():
     assert meta.num_seqs == 2
 
 
-def _replace_meta(batch, **changes):
-    return {"meta": dataclasses.replace(batch.meta, **changes)}
-
-
-# Each case maps a valid batch (specs [(5, 1), (0, 4)], so the pool holds context rows) to
-# the keyword arguments of one bad call, plus a fragment of the expected message.
-MALFORMED = {
-    "query-not-3d": (lambda b: {"query": b.query[0]}, "3-D"),
-    "key-not-3d": (lambda b: {"key": b.key[0], "value": b.value[0]}, "3-D"),
-    "value-not-3d": (lambda b: {"value": b.value[0]}, "3-D"),
-    "key-value-shape-differ": (lambda b: {"value": b.value[:, :1]}, "same shape"),
-    "query-key-token-count-differ": (
-        lambda b: {"key": b.key[:-1], "value": b.value[:-1]},
-        "tokens",
-    ),
-    "query-key-head-dim-differ": (lambda b: {"query": b.query[..., :4]}, "head_dim"),
-    "zero-key-heads": (
-        lambda b: {"key": b.key[:, :0], "value": b.value[:, :0]},
-        "at least 1 head",
-    ),
-    "zero-query-heads": (lambda b: {"query": b.query[:, :0]}, "at least 1 head"),
-    "query-not-floating-point": (lambda b: {"query": b.query.long()}, "floating-point"),
-    "query-on-another-device": (lambda b: {"query": b.query.to("meta")}, "query is on"),
-    "query-len-not-an-integer": (
-        lambda b: _replace_meta(b, query_lens=[1.0, 4.0]),
-        "integer",
-    ),
-    "context-slots-int32": (
-        lambda b: _replace_meta(
-            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].int()]
-        ),
-        "int64",
-    ),
-    "context-slots-float": (
-        lambda b: _replace_meta(
-            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].float()]
-        ),
-        "int64",
-    ),
-    "context-slots-on-another-device": (
-        lambda b: _replace_meta(
-            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].to("meta")]
-        ),
-        "context_slots.1. is on",
-    ),
-    "query-heads-not-multiple-of-kv-heads": (lambda b: {"query": b.query[:, :3]}, "multiple"),
-    "cache-kv-head-count-differs": (
-        lambda b: {"key": b.key[:, :1], "value": b.value[:, :1]},
-        "num_kv_heads",
-    ),
-    "cache-head-dim-differs": (
-        lambda b: {
-            "query": b.query[..., :4],
-            "key": b.key[..., :4],
-            "value": b.value[..., :4],
-        },
-        "head_dim",
-    ),
-    "key-dtype-differs-from-cache": (lambda b: {"key": b.key.double()}, "dtype"),
-    "value-dtype-differs-from-cache": (lambda b: {"value": b.value.double()}, "dtype"),
-    "layer-out-of-range": (lambda b: {"layer": 1}, "layer"),
-    "layer-negative": (lambda b: {"layer": -1}, "layer"),
-    "empty-batch": (lambda b: _replace_meta(b, query_lens=[], context_slots=[]), "empty"),
-    "query-lens-and-context-slots-differ": (
-        lambda b: _replace_meta(b, context_slots=b.meta.context_slots[:1]),
-        "context_slots",
-    ),
-    "query-lens-sum-differs-from-tokens": (
-        lambda b: _replace_meta(b, query_lens=[1, 3]),
-        "sum",
-    ),
-    "slot-mapping-wrong-length": (
-        lambda b: _replace_meta(b, slot_mapping=b.meta.slot_mapping[:-1]),
-        "slot_mapping",
-    ),
-    "zero-query-len": (lambda b: _replace_meta(b, query_lens=[0, 5]), "at least 1"),
-    "query-len-exceeds-context": (
-        lambda b: _replace_meta(
-            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1][-2:]]
-        ),
-        "exceeds",
-    ),
-    "context-slots-not-1d": (
-        lambda b: _replace_meta(
-            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1][:, None]]
-        ),
-        "1-D",
-    ),
-}
-
-
 @pytest.mark.parametrize("case", MALFORMED, ids=list(MALFORMED))
 def test_rejects_malformed_batches(case):
     build_kwargs, message = MALFORMED[case]
@@ -349,38 +268,10 @@ def test_mps_mixed_batch_matches_dense(hq, hkv, d, dtype):
 SW_CPU_ATOL = 5e-6
 SW_MPS_ATOL = 5e-6
 
-# One group size of each kind: 1 (plain MHA), 2 (Qwen3's), 8 (large). All have
-# head_dim != num_kv_heads.
-WINDOW_HEAD_CASES = [(4, 4, 8), (4, 2, 8), (16, 2, 8)]
-WINDOW_HEAD_IDS = ["hq4-hkv4-d8-g1", "hq4-hkv2-d8-g2", "hq16-hkv2-d8-g8"]
-
 DEVICES = [
     pytest.param("cpu", id="cpu"),
     pytest.param("mps", marks=pytest.mark.mps, id="mps"),
 ]
-
-
-def window_specs(window):
-    """``(ctx_len, q_len)`` specs that cross a window of ``window`` keys.
-
-    The last four specs have a total context of exactly ``window`` and ``window + 1``, for
-    decode (``(window - 1, 1)`` and ``(window, 1)``) and for prefill (``(0, window)`` and
-    ``(0, window + 1)``), so the off-by-one in both directions is covered.
-    """
-    return {
-        "prefill-12": [(0, 12)],
-        "decode-at-11": [(11, 1)],
-        "decode-at-30": [(30, 1)],
-        "chunk-9-7": [(9, 7)],
-        "mixed-three": [(0, 10), (13, 1), (6, 5)],
-        "decode-total-w": [(window - 1, 1)],
-        "decode-total-w+1": [(window, 1)],
-        "prefill-total-w": [(0, window)],
-        "prefill-total-w+1": [(0, window + 1)],
-    }
-
-
-WINDOW_CASES = [(w, name) for w in (2, 3, 5, 8) for name in window_specs(w)]
 
 
 def run_windowed(batch, sliding_window, layer=0):

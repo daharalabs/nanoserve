@@ -12,7 +12,11 @@
 #   MODEL_ID        a Hugging Face id (downloaded into ./models) or an existing directory,
 #                   which skips the download (default: Qwen/Qwen3-0.6B)
 #   HOST, PORT      where the server listens (default: 127.0.0.1:8000)
-#   SMOKE_TINY=1    write a tiny checkpoint into a temp dir, serve that on CPU
+#   SMOKE_TINY=1    write a tiny checkpoint into a temp dir and serve that. The device is
+#                   NANOSERVE_DEVICE when it is set, else cpu.
+#   NANOSERVE_DEVICE, NANOSERVE_ATTENTION_BACKEND
+#                   read by EngineConfig.from_env in the offline run and the server, so both
+#                   reach them unchanged (the Kaggle T4 smoke sets cuda and triton)
 #   SMOKE_SERVER_CMD  the command that starts the server (the tests replace it)
 #   SMOKE_HEALTH_TIMEOUT  seconds to wait for /health before failing (default: 120)
 #   SMOKE_KILL_GRACE      seconds the cleanup waits after SIGTERM before it SIGKILLs the
@@ -131,9 +135,9 @@ step 1 "environment stamp"
 step 2 "model"
 if [ "$SMOKE_TINY" = "1" ]; then
   MODEL_ID="$WORK/tiny-model"
-  export NANOSERVE_DEVICE=cpu
+  export NANOSERVE_DEVICE="${NANOSERVE_DEVICE:-cpu}"
   "$PYTHON" scripts/make_tiny_checkpoint.py "$MODEL_ID" || fail "could not write the tiny checkpoint"
-  echo "tiny checkpoint at $MODEL_ID, device cpu"
+  echo "tiny checkpoint at $MODEL_ID, device $NANOSERVE_DEVICE, attention backend ${NANOSERVE_ATTENTION_BACKEND:-reference}"
 elif [ -d "$MODEL_ID" ]; then
   echo "using the local directory $MODEL_ID (no download)"
 else

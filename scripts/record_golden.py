@@ -2,6 +2,7 @@
 
     uv run python scripts/record_golden.py --model Qwen/Qwen3-0.6B --device cpu
     uv run python scripts/record_golden.py --model google/gemma-3-1b-it --device mps
+    python scripts/record_golden.py --model Qwen/Qwen3-0.6B --device cuda --dtype float16
 
 The ids are regression data, regenerated only on purpose with this command. For each model the
 script builds a fixed set of cases (three short text prompts, one text prompt longer than the
@@ -19,6 +20,10 @@ HF while either side has more ids is reported and nothing is written (pick anoth
 not lower the bar).
 
 Weights are read from ``$MODEL_DIR`` (default ``<repo>/models``), like the tests.
+
+``--dtype`` defaults to ``default_dtype(device)``, so the CPU and MPS files are unchanged. A
+CUDA file also stores an ``env`` entry (torch, CUDA, Triton, GPU and driver, read by the recorder
+itself); the Hugging Face oracle runs on CPU only, so a CUDA file has ``hf_match_len`` None.
 
 The output is ``tests/golden/<model with "/" as "__">.<device>.<dtype>.json``. The ids are exact
 only on the machine and the torch and transformers versions recorded in the file.
@@ -48,7 +53,8 @@ from nanoserve.tokenizer import Tokenizer
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN_DIR = REPO_ROOT / "tests" / "golden"
 MODELS = ("Qwen/Qwen3-0.6B", "google/gemma-3-1b-it")
-DEVICES = ("cpu", "mps")
+DEVICES = ("cpu", "mps", "cuda")
+DTYPES = ("float32", "float16", "bfloat16")
 
 MAX_TOKENS = 24
 BLOCK_SIZE = 16
@@ -175,6 +181,8 @@ def free(device: str) -> None:
     gc.collect()
     if device == "mps":
         torch.mps.empty_cache()
+    elif device == "cuda":
+        torch.cuda.empty_cache()
 
 
 def tokenize_cases(tokenizer: Tokenizer, specs: list[dict]) -> list[list[int]]:
@@ -251,17 +259,67 @@ def common_prefix(a: list[int], b: list[int]) -> int:
     return n
 
 
-def machine_note() -> str:
-    chip = platform.processor() or platform.machine()
+def gpu_name() -> str | None:
+    """The name of CUDA device 0, or None when torch sees no CUDA device."""
+    if not torch.cuda.is_available():
+        return None
+    return torch.cuda.get_device_name(0)
+
+
+def driver_version() -> str:
+    """The NVIDIA driver version from ``nvidia-smi``, or ``unknown`` when it cannot be read."""
     try:
-        chip = subprocess.run(
-            ["sysctl", "-n", "machdep.cpu.brand_string"],
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
             capture_output=True,
             text=True,
             check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        pass
+            timeout=30,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    lines = out.strip().splitlines()
+    return lines[0].strip() if lines else "unknown"
+
+
+def cuda_env() -> dict[str, str]:
+    """The environment a CUDA golden file was recorded in: ``torch``, ``cuda``
+    (``torch.version.cuda``), ``triton``, ``gpu`` and ``driver``."""
+    try:
+        import triton
+
+        triton_version = triton.__version__
+    except ImportError:
+        triton_version = "unknown"
+    return {
+        "torch": torch.__version__,
+        "cuda": str(torch.version.cuda),
+        "triton": triton_version,
+        "gpu": gpu_name() or "unknown",
+        "driver": driver_version(),
+    }
+
+
+def on_macos() -> bool:
+    return sys.platform == "darwin"
+
+
+def machine_note() -> str:
+    chip = platform.processor() or platform.machine()
+    if on_macos():
+        try:
+            chip = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    else:  # Linux has no sysctl: name the GPU when there is one
+        gpu = gpu_name()
+        if gpu is not None:
+            chip = f"{gpu} on {chip}" if chip else gpu
     return (
         f"{chip}, torch {torch.__version__}, transformers {transformers.__version__}. The ids "
         "are exact only on this machine and these versions; regenerate on purpose with "
@@ -304,8 +362,15 @@ def check_hf_matches(matches: dict[str, tuple[int, int, int]]) -> None:
         raise SystemExit(f"fewer than {MIN_HF_MATCH} ids shared with HF: {short}; nothing written")
 
 
-def record(model: str, device: str, out_dir: Path = GOLDEN_DIR) -> Path:
-    dtype = default_dtype(device)
+def resolve_dtype(device: str, dtype_arg: str | None) -> torch.dtype:
+    """``--dtype`` when given, else ``default_dtype(device)`` (so the CPU and MPS files keep theirs)."""
+    return default_dtype(device) if dtype_arg is None else getattr(torch, dtype_arg)
+
+
+def record(
+    model: str, device: str, out_dir: Path = GOLDEN_DIR, dtype_arg: str | None = None
+) -> Path:
+    dtype = resolve_dtype(device, dtype_arg)
     path = checkpoint_path(model)
     tokenizer = Tokenizer(path)
     specs = case_specs(model)
@@ -382,6 +447,8 @@ def record(model: str, device: str, out_dir: Path = GOLDEN_DIR) -> Path:
         "hf_match_len": hf_match_len,
         "cases": cases,
     }
+    if device == "cuda":
+        golden["env"] = cuda_env()
     target = golden_path(model, device, dtype_name(dtype), out_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(golden, indent=1) + "\n")
@@ -392,9 +459,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", required=True, choices=MODELS)
     parser.add_argument("--device", required=True, choices=DEVICES)
+    parser.add_argument(
+        "--dtype",
+        choices=DTYPES,
+        default=None,
+        help="the engine dtype (default: default_dtype(device))",
+    )
     parser.add_argument("--out-dir", type=Path, default=GOLDEN_DIR)
     args = parser.parse_args(argv)
-    target = record(args.model, args.device, args.out_dir)
+    target = record(args.model, args.device, args.out_dir, args.dtype)
     print(f"wrote {target}")
     return 0
 

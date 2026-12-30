@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import torch
 
-from nanoserve.attention import AttentionMetadata, paged_attention_reference
+from nanoserve.attention import AttentionMetadata
 from nanoserve.kv import KVCache
 from nanoserve.model.base import PagedCausalLM
 from nanoserve.model.layers import (
@@ -162,8 +162,9 @@ class Gemma3ForCausalLM(PagedCausalLM):
         ``meta.context_slots``. A sliding layer then masks every key more than
         ``sliding_window - 1`` positions behind the query; the pool still holds them.
         Returns ``(T, hidden_size)`` in the model's dtype, not final-normed: pass it to
-        ``compute_logits``. ``block_tables`` and ``seq_lens`` are ignored by the reference
-        backend. Input and cache mismatches raise ``ValueError`` before anything is written.
+        ``compute_logits``. ``block_tables`` and ``seq_lens`` are read only by the Triton
+        backend, in a pure decode step; the reference backend ignores them. Input and cache
+        mismatches raise ``ValueError`` before anything is written.
         """
         self._check_forward_inputs(input_ids, positions, kv_cache)
         config = self.config
@@ -195,8 +196,16 @@ class Gemma3ForCausalLM(PagedCausalLM):
             k = rms_norm_gemma(k, w[p + "self_attn.k_norm.weight"], eps)
             q, k = apply_rope(q, k, cos, sin)
 
-            attn = paged_attention_reference(
-                q, k, v, kv_cache, layer, meta, self.scale, sliding_window=window
+            attn = self._attention(
+                q,
+                k,
+                v,
+                kv_cache,
+                layer,
+                meta,
+                sliding_window=window,
+                block_tables=block_tables,
+                seq_lens=seq_lens,
             )
             attn = linear(attn.reshape(num_tokens, hq * d), w[p + "self_attn.o_proj.weight"])
             x = x + rms_norm_gemma(attn, w[p + "post_attention_layernorm.weight"], eps)

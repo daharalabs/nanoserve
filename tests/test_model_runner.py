@@ -20,8 +20,9 @@ import pytest
 import torch
 from scheduler_helpers import make_scheduler
 
+from nanoserve.attention import AttentionMetadata
 from nanoserve.config import SamplingParams
-from nanoserve.engine.model_runner import ModelRunner, ModelRunnerOutput
+from nanoserve.engine.model_runner import ModelRunner, ModelRunnerOutput, build_block_tables
 from nanoserve.engine.sampler import build_sampling_metadata
 from nanoserve.kv import KVCache
 from nanoserve.model import build_model
@@ -311,7 +312,7 @@ def test_slot_mapping_is_the_tail_of_context_slots(checkpoint, monkeypatch):
     assert len(calls) == 1
     (input_ids, positions, kv_cache, meta), kwargs = calls[0][0][:4], calls[0][1]
     assert kv_cache is world.kv
-    assert kwargs == {} and len(calls[0][0]) == 4  # no block_tables, no seq_lens (S10)
+    assert kwargs == {} and len(calls[0][0]) == 4  # the reference backend gets no tables (D5)
 
     # every scheduled token, concatenated, with the positions it holds in its own sequence
     decode_ids = [*decode.prompt_token_ids, DECODE_TOKEN]
@@ -434,3 +435,83 @@ def test_disagreeing_num_tokens_raises(checkpoint):
     wrong = ScheduledSequence(seq, item.num_tokens - 1)
     with pytest.raises(ValueError, match="num_scheduled_tokens"):
         world.runner.execute([wrong])
+
+
+# ---------------------------------------------------------------------------------------
+# the block tables of the triton backend (D5)
+
+
+def test_build_block_tables():
+    tables, seq_lens = build_block_tables([[5, 2], [7]], [20, 3], "cpu")
+    assert torch.equal(tables, torch.tensor([[5, 2], [7, 0]], dtype=torch.int32))
+    assert torch.equal(seq_lens, torch.tensor([20, 3], dtype=torch.int32))
+    assert tables.dtype == seq_lens.dtype == torch.int32
+    assert tables.is_contiguous() and seq_lens.is_contiguous()
+
+
+@pytest.mark.parametrize(
+    "block_ids, lens",
+    [([], []), ([[1], [2]], [3]), ([[1]], [3, 4])],
+    ids=["empty", "fewer-lens", "more-lens"],
+)
+def test_build_block_tables_rejects_a_bad_batch(block_ids, lens):
+    with pytest.raises(ValueError):
+        build_block_tables(block_ids, lens, "cpu")
+
+
+def test_runner_passes_tables_only_for_triton(checkpoint, monkeypatch):
+    """The triton backend gets each sequence's first ``ceil(end / block_size)`` blocks."""
+    world = World(checkpoint)
+    decode = world.add(random_token_ids(DECODE_PROMPT, seed=10))
+    first = world.scheduler.schedule().scheduled
+    world.runner.execute(first)
+    world.advance(first)
+    prefill = world.add(random_token_ids(PREFILL_LEN, seed=11))
+    chunk = world.add(random_token_ids(CHUNK_PROMPT, seed=12))
+    scheduled = world.scheduler.schedule().scheduled
+
+    calls = []
+    hidden = world.model.config.hidden_size
+
+    def spy(input_ids, *args, **kwargs):
+        calls.append((args, kwargs))
+        return torch.zeros(input_ids.shape[0], hidden, dtype=world.model.dtype)
+
+    monkeypatch.setattr(world.model, "forward", spy)
+
+    world.runner.execute(scheduled)  # the reference backend: four positional arguments
+    (args, kwargs) = calls.pop()
+    assert kwargs == {} and len(args) == 3  # input_ids went to the spy's own parameter
+
+    monkeypatch.setattr(world.model, "attention_backend", "triton")
+    world.runner.execute(scheduled)
+    (args, kwargs) = calls.pop()
+    assert len(args) == 3 and set(kwargs) == {"block_tables", "seq_lens"}
+    meta = args[2]
+    assert isinstance(meta, AttentionMetadata)
+    block_tables, seq_lens = kwargs["block_tables"], kwargs["seq_lens"]
+
+    ends = [DECODE_PROMPT + 1, PREFILL_LEN, CHUNK_LEN]
+    assert seq_lens.tolist() == ends == [len(slots) for slots in meta.context_slots]
+    needed = [-(-end // BLOCK) for end in ends]
+    width = max(needed)
+    assert tuple(block_tables.shape) == (3, width)
+    for row, seq, count in zip(block_tables.tolist(), (decode, prefill, chunk), needed):
+        assert row == seq.block_table.blocks[:count] + [0] * (width - count)
+    assert block_tables.dtype == seq_lens.dtype == torch.int32
+    assert block_tables.device.type == seq_lens.device.type == world.model.device
+
+
+def test_reference_forward_ignores_tables(checkpoint):
+    """On the reference backend ``block_tables`` and ``seq_lens`` change nothing, even if wrong."""
+    world = World(checkpoint)
+    ids = torch.tensor(random_token_ids(5, seed=3))
+    positions = torch.arange(5)
+    slots = [8, 9, 10, 20, 21]
+    meta = AttentionMetadata.from_context_slots([torch.tensor(slots)], [5])
+    plain = world.model.forward(ids, positions, world.kv, meta)
+    junk = (torch.tensor([[7, 7]], dtype=torch.int32), torch.tensor([99], dtype=torch.int32))
+    with_tables = world.model.forward(
+        ids, positions, world.kv, meta, block_tables=junk[0], seq_lens=junk[1]
+    )
+    assert torch.equal(plain, with_tables)

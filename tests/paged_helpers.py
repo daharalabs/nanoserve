@@ -7,6 +7,7 @@ per-sequence tensors, without touching the pool or the block tables.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 import torch
@@ -195,3 +196,142 @@ def dense_oracle(batch: Batch, sliding_window: int | None = None) -> torch.Tenso
             rows.append(row.squeeze(1))  # (hq, d)
         outputs.append(torch.stack(rows))
     return torch.cat(outputs)
+
+
+def replace_meta(batch, **changes):
+    return {"meta": dataclasses.replace(batch.meta, **changes)}
+
+
+# Each case maps a valid batch (specs [(5, 1), (0, 4)], so the pool holds context rows) to
+# the keyword arguments of one bad call, plus a fragment of the expected message.
+MALFORMED = {
+    "query-not-3d": (lambda b: {"query": b.query[0]}, "3-D"),
+    "key-not-3d": (lambda b: {"key": b.key[0], "value": b.value[0]}, "3-D"),
+    "value-not-3d": (lambda b: {"value": b.value[0]}, "3-D"),
+    "key-value-shape-differ": (lambda b: {"value": b.value[:, :1]}, "same shape"),
+    "query-key-token-count-differ": (
+        lambda b: {"key": b.key[:-1], "value": b.value[:-1]},
+        "tokens",
+    ),
+    "query-key-head-dim-differ": (lambda b: {"query": b.query[..., :4]}, "head_dim"),
+    "zero-key-heads": (
+        lambda b: {"key": b.key[:, :0], "value": b.value[:, :0]},
+        "at least 1 head",
+    ),
+    "zero-query-heads": (lambda b: {"query": b.query[:, :0]}, "at least 1 head"),
+    "query-not-floating-point": (lambda b: {"query": b.query.long()}, "floating-point"),
+    "query-on-another-device": (lambda b: {"query": b.query.to("meta")}, "query is on"),
+    "query-len-not-an-integer": (
+        lambda b: replace_meta(b, query_lens=[1.0, 4.0]),
+        "integer",
+    ),
+    "context-slots-int32": (
+        lambda b: replace_meta(
+            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].int()]
+        ),
+        "int64",
+    ),
+    "context-slots-float": (
+        lambda b: replace_meta(
+            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].float()]
+        ),
+        "int64",
+    ),
+    "context-slots-on-another-device": (
+        lambda b: replace_meta(
+            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1].to("meta")]
+        ),
+        "context_slots.1. is on",
+    ),
+    "query-heads-not-multiple-of-kv-heads": (lambda b: {"query": b.query[:, :3]}, "multiple"),
+    "cache-kv-head-count-differs": (
+        lambda b: {"key": b.key[:, :1], "value": b.value[:, :1]},
+        "num_kv_heads",
+    ),
+    "cache-head-dim-differs": (
+        lambda b: {
+            "query": b.query[..., :4],
+            "key": b.key[..., :4],
+            "value": b.value[..., :4],
+        },
+        "head_dim",
+    ),
+    "key-dtype-differs-from-cache": (lambda b: {"key": b.key.double()}, "dtype"),
+    "value-dtype-differs-from-cache": (lambda b: {"value": b.value.double()}, "dtype"),
+    "layer-out-of-range": (lambda b: {"layer": 1}, "layer"),
+    "layer-negative": (lambda b: {"layer": -1}, "layer"),
+    "empty-batch": (lambda b: replace_meta(b, query_lens=[], context_slots=[]), "empty"),
+    "query-lens-and-context-slots-differ": (
+        lambda b: replace_meta(b, context_slots=b.meta.context_slots[:1]),
+        "context_slots",
+    ),
+    "query-lens-sum-differs-from-tokens": (
+        lambda b: replace_meta(b, query_lens=[1, 3]),
+        "sum",
+    ),
+    "slot-mapping-wrong-length": (
+        lambda b: replace_meta(b, slot_mapping=b.meta.slot_mapping[:-1]),
+        "slot_mapping",
+    ),
+    "zero-query-len": (lambda b: replace_meta(b, query_lens=[0, 5]), "at least 1"),
+    "query-len-exceeds-context": (
+        lambda b: replace_meta(
+            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1][-2:]]
+        ),
+        "exceeds",
+    ),
+    "context-slots-not-1d": (
+        lambda b: replace_meta(
+            b, context_slots=[b.meta.context_slots[0], b.meta.context_slots[1][:, None]]
+        ),
+        "1-D",
+    ),
+}
+
+
+# One group size of each kind: 1 (plain MHA), 2 (Qwen3's), 8 (large). All have
+# head_dim != num_kv_heads.
+WINDOW_HEAD_CASES = [(4, 4, 8), (4, 2, 8), (16, 2, 8)]
+WINDOW_HEAD_IDS = ["hq4-hkv4-d8-g1", "hq4-hkv2-d8-g2", "hq16-hkv2-d8-g8"]
+
+
+def window_specs(window):
+    """``(ctx_len, q_len)`` specs that cross a window of ``window`` keys.
+
+    The last four specs have a total context of exactly ``window`` and ``window + 1``, for
+    decode (``(window - 1, 1)`` and ``(window, 1)``) and for prefill (``(0, window)`` and
+    ``(0, window + 1)``), so the off-by-one in both directions is covered.
+    """
+    return {
+        "prefill-12": [(0, 12)],
+        "decode-at-11": [(11, 1)],
+        "decode-at-30": [(30, 1)],
+        "chunk-9-7": [(9, 7)],
+        "mixed-three": [(0, 10), (13, 1), (6, 5)],
+        "decode-total-w": [(window - 1, 1)],
+        "decode-total-w+1": [(window, 1)],
+        "prefill-total-w": [(0, window)],
+        "prefill-total-w+1": [(0, window + 1)],
+    }
+
+
+WINDOW_CASES = [(w, name) for w in (2, 3, 5, 8) for name in window_specs(w)]
+
+
+def block_tables_for(batch: Batch, block_size: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """The kernel's inputs for a batch: ``(block_tables, seq_lens)``, both int32.
+
+    Row ``i`` of ``block_tables`` holds the physical block ids of sequence ``i`` in order,
+    ``slots[::block_size] // block_size`` of its context slots, padded with 0 to the longest
+    row. ``seq_lens[i]`` is the context length including this step's token. Both are on the
+    device of the batch's query.
+    """
+    rows = [(slots[::block_size] // block_size).tolist() for slots in batch.meta.context_slots]
+    width = max(len(row) for row in rows)
+    padded = [row + [0] * (width - len(row)) for row in rows]
+    seq_lens = [slots.shape[0] for slots in batch.meta.context_slots]
+    device = batch.query.device
+    return (
+        torch.tensor(padded, dtype=torch.int32, device=device),
+        torch.tensor(seq_lens, dtype=torch.int32, device=device),
+    )

@@ -354,3 +354,12 @@ def test_from_env_bad_env_value_is_validated(cpu_only, monkeypatch):
     monkeypatch.setenv("NANOSERVE_ATTENTION_BACKEND", "flash")
     with pytest.raises(ValueError, match="attention_backend"):
         EngineConfig.from_env()
+
+
+@pytest.mark.cuda
+def test_default_dtype_on_t4_is_float32():
+    # The T4 (capability 7.5) has no native BF16; is_bf16_supported() alone would say True
+    # because it counts emulation (see _cuda_has_native_bf16).
+    if torch.cuda.get_device_capability() != (7, 5):
+        pytest.skip("not a T4")
+    assert default_dtype("cuda") is torch.float32

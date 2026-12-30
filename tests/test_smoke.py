@@ -596,6 +596,48 @@ def test_smoke_tiny_passes():
 
 
 @needs_tools
+def test_smoke_tiny_device_defaults_to_cpu_and_the_backend_is_passed_on():
+    """Without NANOSERVE_DEVICE the tiny smoke runs on cpu; the environment the server inherits
+    carries the device and NANOSERVE_ATTENTION_BACKEND as the script exported or was given."""
+    port = free_port()
+    command = (
+        "echo seen-by-server device=$NANOSERVE_DEVICE backend=$NANOSERVE_ATTENTION_BACKEND; exit 3"
+    )
+    env = clean_env(
+        SMOKE_TINY="1",
+        PORT=str(port),
+        SMOKE_SERVER_CMD=command,
+        NANOSERVE_ATTENTION_BACKEND="reference",
+        HF_HUB_OFFLINE="1",
+    )
+    result = run_smoke(env, timeout=240)
+    out = result.stdout + result.stderr
+    assert "tiny checkpoint at" in out and ", device cpu, " in out, out
+    assert "seen-by-server device=cpu backend=reference" in result.stderr, out
+
+
+@needs_tools
+def test_smoke_tiny_honours_the_device_it_is_given():
+    """NANOSERVE_DEVICE and NANOSERVE_ATTENTION_BACKEND are used as set (the Kaggle T4 smoke sets
+    cuda and triton). Only the announcement is checked: a host without CUDA fails right after it,
+    in the offline step."""
+    port = free_port()
+    env = clean_env(
+        SMOKE_TINY="1",
+        PORT=str(port),
+        SMOKE_SERVER_CMD="exit 3",
+        NANOSERVE_DEVICE="cuda",
+        NANOSERVE_ATTENTION_BACKEND="triton",
+        HF_HUB_OFFLINE="1",
+    )
+    result = run_smoke(env, timeout=240)
+    out = result.stdout + result.stderr
+    assert "device cuda, attention backend triton" in result.stdout, out
+    assert "device cpu" not in result.stdout, out
+    assert not listening(port)
+
+
+@needs_tools
 def test_smoke_fails_when_the_server_dies():
     port = free_port()
     env = clean_env(

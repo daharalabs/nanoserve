@@ -86,7 +86,7 @@ flowchart LR
 | S07 | Engine step loop and golden regression | ✅ done | [#49](https://github.com/sourav-dhar/nanoserve/pull/49), [#50](https://github.com/sourav-dhar/nanoserve/pull/50) |
 | S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/sourav-dhar/nanoserve/pull/51), [#52](https://github.com/sourav-dhar/nanoserve/pull/52), [#53](https://github.com/sourav-dhar/nanoserve/pull/53), [#55](https://github.com/sourav-dhar/nanoserve/pull/55) |
 | S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/sourav-dhar/nanoserve/pull/56), [#57](https://github.com/sourav-dhar/nanoserve/pull/57) |
-| S10 | CUDA path, Triton decode kernel, Kaggle runner | ⏳ todo | — |
+| S10 | CUDA path, Triton decode kernel, Kaggle runner | 🚧 in progress | — |
 | S11 | Container, Modal runner, A100 baseline | ⏳ todo | — |
 | S12 | Docs, figures, explainer media, tag v0.1.0 | ⏳ todo | — |
 
@@ -375,8 +375,8 @@ and body limits come in a later session.
 ## Reproduce it yourself
 
 The engine, the offline `LLM` front end and the server exist now. The steps below set up the
-development environment and run the test suite. The benchmark harness and the Linux with CUDA,
-Kaggle, Modal and container paths are not built yet; their sections will be added as they are.
+development environment and run the test suite, and the Kaggle section runs the CUDA tests on a
+free T4. The Modal and container paths are not built yet; their sections will be added as they are.
 
 <details>
 <summary>Mac (Apple Silicon, MPS)</summary>
@@ -391,6 +391,71 @@ make test-mps    # tests that need the Apple GPU (MPS)
 
 [uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test-mps`
 selects tests marked `mps`; one MPS smoke test exists today, and more arrive with the model code.
+
+</details>
+
+<details>
+<summary>Kaggle (free T4, CUDA)</summary>
+
+The Triton decode kernel and the CUDA tests need an NVIDIA GPU. `scripts/kaggle_run.py` pushes a
+private Kaggle kernel that clones one branch of this repository at the commit `origin` has for it,
+builds a pinned environment, runs one group of tests on a T4 and brings the log back. It needs the
+Kaggle CLI on your machine (`uv tool install kaggle`; it is a tool, not a dependency of the
+project) and a Kaggle account that is verified for GPU use. The sessions count against Kaggle's
+weekly free GPU quota.
+
+Put your Kaggle credentials in `.env` (copy `.env.example`; git ignores the file). Set
+`KAGGLE_API_TOKEN` to an API token from your Kaggle account settings, and `KAGGLE_USERNAME` to your
+Kaggle user name, which is not a secret. The `make` targets read the file with `uv run --env-file`.
+The script reads both values from the environment and prints neither.
+
+Push the branch first, because the kernel runs the commit that `origin` holds, not your working
+tree. Then pick a marker:
+
+```bash
+git push -u origin my-branch
+make kaggle-cuda BRANCH=my-branch           # every test marked cuda that is not a parity test
+make kaggle-cuda-parity BRANCH=my-branch    # the real Qwen3 and Gemma 3 checks on the GPU
+make kaggle-smoke BRANCH=my-branch          # the server smoke test on CUDA, Triton backend
+make kaggle-record-golden BRANCH=my-branch  # record the greedy ids of both real models
+```
+
+`BRANCH` defaults to the branch you have checked out. The first two targets run pytest with
+`-m "cuda and not parity"` and `-m "cuda and parity"`. On the Kaggle kernel a test marked `cuda`
+fails when the kernel has no CUDA device, instead of being skipped as it is on your Mac. The
+first marker covers every such test that is not a parity test: the Triton kernel, the sampler,
+the imports and the engine tests, not only those that use the tiny checkpoints.
+
+The script waits for the kernel, which can queue for a long time on the free tier, and gives up
+after the timeout plus a margin for the queue (`--timeout-min`, 60 by default). It measures that
+time on the wall clock, so it counts the time the Mac sleeps: after a wake-up it looks at the
+status once more and gives up if the time has run out. It downloads the output into `artifacts/kaggle/<slug>/`, where
+`<slug>` is the branch name in lowercase, with every run of other characters turned into `-`,
+followed by the marker. `run.log` in that directory is the full log, and `junit.xml` holds the
+values that the tests record as `measure_*` properties. The script accepts the log only if it
+starts with this push's random token and the pinned commit and ends with an exit line that carries
+the same token. It then exits with the code of pytest (or of the smoke).
+
+The `cuda-parity` and `record-golden` markers also need Gemma 3 1B on the T4. Gemma is gated and
+the kernel has no Hugging Face token, so the weights travel as a private Kaggle dataset of your
+own, created once:
+
+```bash
+mkdir gemma-dataset
+cp models/google__gemma-3-1b-it/* gemma-dataset/    # the eight files
+cat > gemma-dataset/dataset-metadata.json <<'JSON'
+{"title": "nanoserve-gemma-3-1b-it", "id": "YOUR_KAGGLE_USER/nanoserve-gemma-3-1b-it",
+ "licenses": [{"name": "other"}]}
+JSON
+kaggle datasets create -p gemma-dataset             # private unless you pass --public
+```
+
+The files come from `./models/google__gemma-3-1b-it`, which `scripts/download_model.py` fills
+after you accept the license on huggingface.co. The Gemma license applies to the dataset as well,
+so keep it private. The kernel attaches the dataset, finds it under `/kaggle/input` and compares
+every file with the sha256 list in `scripts/kaggle_run.py`. A difference stops the run with exit
+code 6, and a dataset that is missing or mounted somewhere unexpected stops it with 16. The `cuda`
+and `smoke` markers do not use Gemma and need no dataset.
 
 </details>
 

@@ -82,3 +82,81 @@ def test_marked_tests_run_when_device_is_available(inner, monkeypatch):
         """
     )
     inner.runpytest().assert_outcomes(passed=2)
+
+
+def test_require_cuda_turns_skip_into_error(inner, no_devices, monkeypatch):
+    monkeypatch.setenv("NANOSERVE_REQUIRE_CUDA", "1")
+    inner.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.cuda
+        def test_needs_cuda():
+            raise AssertionError("must not run")
+        """
+    )
+    result = inner.runpytest()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*NANOSERVE_REQUIRE_CUDA=1 but CUDA is not available*"])
+
+
+def test_without_require_cuda_cuda_tests_skip(inner, no_devices, monkeypatch):
+    monkeypatch.delenv("NANOSERVE_REQUIRE_CUDA", raising=False)
+    inner.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.cuda
+        def test_needs_cuda():
+            raise AssertionError("must be skipped")
+        """
+    )
+    inner.runpytest().assert_outcomes(skipped=1)
+
+
+def test_require_cuda_needs_a_collected_cuda_test(inner, no_devices, monkeypatch):
+    # only a collected cuda test makes a missing GPU an error: a run that deselects them is fine
+    monkeypatch.setenv("NANOSERVE_REQUIRE_CUDA", "1")
+    inner.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.cuda
+        def test_needs_cuda():
+            raise AssertionError("must not run")
+
+        def test_plain():
+            pass
+        """
+    )
+    inner.runpytest("-m", "not cuda").assert_outcomes(passed=1, deselected=1)
+
+
+def test_require_cuda_only_counts_the_value_1(inner, no_devices, monkeypatch):
+    monkeypatch.setenv("NANOSERVE_REQUIRE_CUDA", "0")
+    inner.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.cuda
+        def test_needs_cuda():
+            raise AssertionError("must be skipped")
+        """
+    )
+    inner.runpytest().assert_outcomes(skipped=1)
+
+
+def test_require_cuda_is_quiet_when_cuda_is_available(inner, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setenv("NANOSERVE_REQUIRE_CUDA", "1")
+    inner.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.cuda
+        def test_needs_cuda():
+            pass
+        """
+    )
+    inner.runpytest().assert_outcomes(passed=1)

@@ -353,13 +353,13 @@ def test_weights_of_another_dtype_raise(checkpoints):
 def test_attention_backend_selection(checkpoints):
     path = checkpoints[True]
     assert make_model(path, "cpu").attention_backend == "reference"
-    with pytest.raises(NotImplementedError, match="S10"):
+    with pytest.raises(ValueError, match="cuda"):
         make_model(path, "cpu", attention_backend="triton")
     with pytest.raises(ValueError, match="flash"):
         make_model(path, "cpu", attention_backend="flash")
 
 
-def test_build_model_rejects_an_unsupported_backend_before_resolving_or_loading(
+def test_build_model_rejects_an_unsupported_backend_before_locating_or_loading(
     checkpoints, monkeypatch
 ):
     calls = []
@@ -371,7 +371,7 @@ def test_build_model_rejects_an_unsupported_backend_before_resolving_or_loading(
     monkeypatch.setattr(model_package, "resolve_model_path", forbidden)
     monkeypatch.setattr(model_package, "load_weights", forbidden)
     path = str(checkpoints[True])
-    with pytest.raises(NotImplementedError, match="S10"):
+    with pytest.raises(ValueError, match="cuda"):
         build_model(path, device="cpu", dtype=torch.float32, attention_backend="triton")
     with pytest.raises(ValueError, match="flash"):
         build_model(path, device="cpu", dtype=torch.float32, attention_backend="flash")

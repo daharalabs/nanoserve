@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import torch
 
-from nanoserve.attention import AttentionMetadata, paged_attention_reference
+from nanoserve.attention import AttentionMetadata
 from nanoserve.kv import KVCache
 from nanoserve.model.base import PagedCausalLM
 from nanoserve.model.layers import apply_rope, build_rope_cache, linear, rms_norm, swiglu_mlp
@@ -139,8 +139,9 @@ class Qwen3ForCausalLM(PagedCausalLM):
         ``(T, hidden_size)``, in the model's dtype and not final-normed: pass it to
         ``compute_logits``.
 
-        ``block_tables`` and ``seq_lens`` are the interface of the kernel backends. The
-        reference backend ignores them.
+        ``block_tables`` (int32, ``(num_seqs, max_blocks)``) and ``seq_lens`` (int32,
+        ``(num_seqs,)``) are what the Triton backend reads in a pure decode step; the reference
+        backend ignores them. See ``paged_attention_triton`` for what it requires of them.
 
         Raises ``ValueError``, before anything is written, for ids or positions that are
         not 1-D integer tensors (ids: int32 or int64) of equal non-zero length on the model's
@@ -170,7 +171,17 @@ class Qwen3ForCausalLM(PagedCausalLM):
             k = rms_norm(k, w[p + "self_attn.k_norm.weight"], config.rms_norm_eps)
             q, k = apply_rope(q, k, cos, sin)
 
-            attn = paged_attention_reference(q, k, v, kv_cache, layer, meta, self.scale)
+            attn = self._attention(
+                q,
+                k,
+                v,
+                kv_cache,
+                layer,
+                meta,
+                sliding_window=None,
+                block_tables=block_tables,
+                seq_lens=seq_lens,
+            )
             x = x + linear(attn.reshape(num_tokens, hq * d), w[p + "self_attn.o_proj.weight"])
 
             h = rms_norm(x, w[p + "post_attention_layernorm.weight"], config.rms_norm_eps)

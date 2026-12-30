@@ -44,15 +44,16 @@ def build_model(
     available (``resolve_device`` raises ``ValueError`` otherwise), and an explicit ``dtype``
     one of float32, float16 and bfloat16. A ``model_type`` with no entry in the registry
     raises ``ValueError`` listing the supported ones, before any weight is read (a Hub id's files
-    may already have been downloaded; only the read is skipped). An unsupported
-    ``attention_backend`` raises before the checkpoint is even located.
+    may already have been downloaded; only the read is skipped). An ``attention_backend`` that
+    cannot run on the resolved device (``"triton"`` off CUDA or without Triton) or is unknown
+    raises before the checkpoint is even located.
 
     Memory: a tied checkpoint that ships an equal ``lm_head.weight`` has that duplicate moved
     to the device by ``load_weights`` before the constructor drops it, so the load peak is one
     extra copy of the embedding matrix (the review measured 622 MB in FP32 for Qwen3-0.6B).
     """
-    _check_attention_backend(attention_backend)  # before any path resolution or weight reading
     device = resolve_device(device)
+    _check_attention_backend(attention_backend, device)  # before the checkpoint is located
     if dtype is None:
         dtype = default_dtype(device)
     elif dtype not in _ALLOWED_DTYPES:
