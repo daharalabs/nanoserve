@@ -4,8 +4,8 @@
 
 It prints what the T4 session looks like, so that the numbers in the ledger come from the log
 and not from memory: the environment (Python, torch, its CUDA build and architectures, Triton,
-the GPU), the ``/kaggle/input`` tree, a file-by-file check of the downloaded Gemma against the
-sha256 manifest in ``scripts/kaggle_run.py``, and, when Gemma was downloaded, one float16
+the GPU), the ``/kaggle/input`` tree, a file-by-file check of the linked Gemma dataset against the
+sha256 manifest in ``scripts/kaggle_run.py``, and, when Gemma is linked, one float16
 prefill of a prompt past Gemma's 512-token window with ``isfinite`` of the final hidden states
 and of the last row's logits (Gemma 3 has been reported to overflow float16; the model's forward
 does not expose per-layer outputs, so this sees the last layer's output, not an intermediate
@@ -120,14 +120,14 @@ def print_input_tree() -> None:
 
 def check_gemma() -> Path | None:
     """Print the manifest check; return the Gemma directory when it exists, else None."""
-    print("== Gemma download ==")
+    print("== Gemma dataset ==")
     directory = Path(kaggle_run.GEMMA_DIR)
     if not directory.is_dir():
-        print(f"Gemma checks skipped: {directory} does not exist (this marker downloads no Gemma)")
+        print(f"Gemma checks skipped: {directory} does not exist (this marker attaches no Gemma)")
         return None
     manifest = kaggle_run.GEMMA_MANIFEST
     if not manifest:
-        print("GEMMA_MANIFEST is empty: nothing to compare the download with")
+        print("GEMMA_MANIFEST is empty: nothing to compare the dataset with")
     for name, status in compare_manifest(directory, manifest).items():
         print(f"{status} {name}")
     count = count_model_safetensors(directory)
@@ -192,11 +192,11 @@ def _section(name: str, step: Callable[[], object]) -> object:
 def main(argv: Sequence[str] | None = None) -> int:
     _section("environment", print_environment)
     _section("input tree", print_input_tree)
-    directory = _section("gemma download", check_gemma)
+    directory = _section("gemma dataset", check_gemma)
     if isinstance(directory, Path):
         _section("fp16 prefill", lambda: fp16_prefill(directory))
     else:
-        print("FP16 prefill skipped: no Gemma download")
+        print("FP16 prefill skipped: no Gemma dataset")
     print("probe done")
     return 0
 

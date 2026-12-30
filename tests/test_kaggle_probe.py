@@ -63,18 +63,16 @@ def test_tree_is_depth_limited(tmp_path):
     assert "c" not in [line.strip().rstrip("/") for line in lines]
 
 
-def test_exits_zero_without_cuda_and_without_a_gemma_download(no_cuda, capsys):
+def test_exits_zero_without_cuda_and_without_a_gemma_dataset(no_cuda, capsys):
     assert kaggle_probe.main([]) == 0
     out = capsys.readouterr().out
     assert "Gemma checks skipped" in out
-    assert "downloads no Gemma" in out
-    assert "FP16 prefill skipped: no Gemma download" in out
+    assert "attaches no Gemma" in out
+    assert "FP16 prefill skipped: no Gemma dataset" in out
     assert "CUDA" in out
 
 
-def test_the_downloaded_files_are_checked_against_the_manifest(
-    no_cuda, monkeypatch, tmp_path, capsys
-):
+def test_the_linked_files_are_checked_against_the_manifest(no_cuda, monkeypatch, tmp_path, capsys):
     directory = tmp_path / "gemma"
     directory.mkdir()
     (directory / "config.json").write_bytes(b"{}")
@@ -93,7 +91,9 @@ def test_the_downloaded_files_are_checked_against_the_manifest(
     assert "MISSING tokenizer.json" in out
     assert "exactly one model.safetensors: yes" in out
     assert "['stray.txt']" in out
-    assert "FP16 prefill skipped: CUDA is not available" in out  # the prefill ran on the download
+    assert (
+        "FP16 prefill skipped: CUDA is not available" in out
+    )  # the prefill ran on the linked dataset
 
 
 def test_a_crashing_section_is_logged_and_does_not_change_the_exit_code(
