@@ -15,10 +15,8 @@ Two checks per model, both measured and bounded:
 They need the real weights in ``./models`` and a CUDA device, so they carry ``cuda`` and
 ``parity``; a missing checkpoint is a setup error with the download command.
 
-The tolerances are in measurement form: ``float("inf")`` bounds nothing, so the CUDA run only
-records the measurements. The next commit replaces each value by the smallest one-digit number at
-least 10 times the measured maximum (S04 R11), with the measurement and the platform in the
-comment.
+Each tolerance is the smallest one-digit number at least 10 times the maximum measured on the T4
+(S04 R11); the measurement and the platform are in the comment next to the table.
 """
 
 import pytest
@@ -47,13 +45,23 @@ BLOCK = 16
 TEACHER_STEPS = 16
 FIRST_TOKEN_NOTES = 6  # about a hundred tokens
 
-# D13a: the largest |ours - HF| over the full-vocabulary first-token logits of the prompt above.
-# Measurement commit, replaced in the next commit.
-HF_FP16_TOL = {QWEN: float("inf"), GEMMA: float("inf")}
+# Measured on a Kaggle Tesla T4 (capability (7, 5), driver 580.178.04, torch 2.15.0+cu132,
+# Triton 3.9.0), run 11, float16, real weights. D13a: the largest |ours - HF| over the
+# full-vocabulary first-token logits of the prompt above was 0.037109375 for Qwen3-0.6B and
+# 0.03125 for Gemma 3 1B (the argmax was equal in both, and the reference's top-two gaps were
+# 4.078125 and 1.140625, so the argmax assertion stays meaningful: each gap is above the bound).
+# The tolerance is the smallest one-digit number at least 10 times the larger maximum (S04 R11),
+# one value for both models.
+HF_FP16_TOL = {QWEN: 0.4, GEMMA: 0.4}
 
-# D13b: the largest |triton - reference| over the logits of the 17 steps (the prefill and 16
-# teacher-forced decode steps). Measurement commit, replaced in the next commit.
-TEACHER_TOL = {QWEN: float("inf"), GEMMA: float("inf")}
+# Measured on the same T4 and run: D13b, the largest |triton - reference| over the logits of the
+# 17 steps (the prefill and 16 teacher-forced decode steps) was 0.0546875 for Qwen3-0.6B (a
+# 611-token prompt) and 0.078125 for Gemma 3 1B (595 tokens); the prefill difference was 0.0 for
+# both (the prefill runs the reference on both sides), there were 0 argmax flips, and the
+# smallest top-two gap of the reference was 3.265625 and 6.15625. The tolerance is the smallest
+# one-digit number at least 10 times the larger maximum (S04 R11), one value for both models and
+# below every measured gap, so an argmax flip at any step with a gap above it fails the test.
+TEACHER_TOL = {QWEN: 0.8, GEMMA: 0.8}
 
 
 def first_token_ids(model: str) -> list[int]:
