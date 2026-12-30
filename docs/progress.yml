@@ -44,8 +44,8 @@ milestones:
         prs: [56, 57]
       - id: S10
         title: CUDA path, Triton decode kernel, Kaggle runner
-        status: in_progress
-        prs: []
+        status: done
+        prs: [59]
       - id: S11
         title: Container, Modal runner, A100 baseline
         status: todo
