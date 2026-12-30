@@ -1,40 +1,49 @@
 # Handoff
 
-State as of 2026-12-06: S01 to S09 are done. S09 is PR #56 (the harness, merged) and PR #57
-(the measured Apple M6 row and this close-out; its merge waits for Sourav). Next is S10.
+State as of 2026-12-30: S01 to S10 are done. S10 is PR #59 (the Triton decode kernel and the Kaggle
+T4 runner, merged) and its close-out PR (this one; its merge waits for Sourav). PR #57, S09's
+close-out, merged earlier. Next is S11.
 
 Starting a session? Read `## Next session` first.
 
-Contents. The line numbers are valid at the commit that last touched this list (the S09
-close-out commit); they go stale on the next edit. The `##` sections and the main S08 and S09
+Contents. The line numbers are valid at the commit that last touched this list (the S10
+close-out commit); they go stale on the next edit. The `##` sections and the main S08, S09 and S10
 blocks (which are not headings of their own):
 
-- line   39: State
-- line   68: State: what merged in S08
-- line   79: State: what merged in S09, open issues, CI, test counts
-- line  536: State: S08 evidence (mutants per task, probes, flaky CI test, CI times)
-- line  729: State: S09 evidence (the Apple M6 row, pilot, orphan incident, vLLM sampler)
-- line  961: Design row to GitHub issue
-- line  988: Decisions
-- line 1631: Decisions: S08 plan rulings D1 to D13
-- line 1754: Decisions: S08 session (Sourav's instructions, rulings R1 to R11, reviews)
-- line 1911: Decisions: S09 plan rulings D1 to D15
-- line 1956: Decisions: S09 session (Sourav's instructions, rulings, reviews)
-- line 2065: Interfaces now frozen for S10 to S11
-- line 2635: Interfaces: S08 async engine (AsyncEngine, RequestGroup)
-- line 2684: Interfaces: S08 HTTP contract (routes, streaming, errors)
-- line 2791: Interfaces: S08 examples, smoke script, Makefile
-- line 2841: Interfaces: S09 /health, engine stats, env stamp, bench package, results JSON
-- line 2972: Interfaces: test helpers
-- line 3096: Interfaces: test-run commands
-- line 3156: Known risks and to-dos
-- line 3221: Risks 17 to 26 (new in S08; 17 is the flaky CI test)
-- line 3303: Risks 27 to 35 (new in S09; 27 is the batch scaling)
-- line 3789: New to-dos from S08, by session
-- line 3872: Earlier to-dos that S08 resolved
-- line 3896: New to-dos from S09, by session
-- line 3960: Earlier to-dos that S09 resolved
-- line 3982: Next session (S10)
+- line   48: State
+- line   77: State: what merged in S08
+- line   88: State: what merged in S09, open issues, CI, test counts
+- line  545: State: what merged in S10 (the PR, the close-out, the repository address)
+- line  588: State: S08 evidence (mutants per task, probes, flaky CI test, CI times)
+- line  781: State: S09 evidence (the Apple M6 row, pilot, orphan incident, vLLM sampler)
+- line 1013: State: S10 evidence (T4 environment, Kaggle facts, measured tolerances, runs, test counts, reviews)
+- line 1146: Design row to GitHub issue
+- line 1175: Decisions
+- line 1818: Decisions: S08 plan rulings D1 to D13
+- line 1941: Decisions: S08 session (Sourav's instructions, rulings R1 to R11, reviews)
+- line 2098: Decisions: S09 plan rulings D1 to D15
+- line 2143: Decisions: S09 session (Sourav's instructions, rulings, reviews)
+- line 2252: Decisions: S10 plan rulings D1 to D15
+- line 2321: Decisions: S10 session (Sourav's instructions, rulings P1 to T4c, reviews)
+- line 2412: Interfaces now frozen for S11 to S12
+- line 2985: Interfaces: S08 async engine (AsyncEngine, RequestGroup)
+- line 3034: Interfaces: S08 HTTP contract (routes, streaming, errors)
+- line 3141: Interfaces: S08 examples, smoke script, Makefile
+- line 3191: Interfaces: S09 /health, engine stats, env stamp, bench package, results JSON
+- line 3322: Interfaces: S10 Triton backend, backend check, Kaggle runner, T4 goldens
+- line 3403: Interfaces: test helpers
+- line 3527: Interfaces: test-run commands
+- line 3587: Known risks and to-dos
+- line 3656: Risks 17 to 26 (new in S08; 17 is the flaky CI test)
+- line 3738: Risks 27 to 35 (new in S09; 27 is the batch scaling)
+- line 3814: Risks 36 to 46 (new in S10; 36 to 44 are the open minors)
+- line 4274: New to-dos from S08, by session
+- line 4357: Earlier to-dos that S08 resolved
+- line 4381: New to-dos from S09, by session
+- line 4445: Earlier to-dos that S09 resolved
+- line 4467: New to-dos from S10, by session
+- line 4497: Earlier to-dos that S10 resolved
+- line 4527: Next session (S11)
 
 ## State
 
@@ -533,6 +542,49 @@ blocks (which are not headings of their own):
   - CI on PR #49 (the final state seen): `lint`, `test`, `readme`, and `gitleaks` green, and the
     `ci` and `secrets` runs on `main` after the merge succeeded. Not run in S07: CUDA, and BF16
     or FP16 on the real models outside the golden recordings.
+- S10 merged as PR #59 (squash commit `fb11c31`, "feat: Triton paged-decode kernel and Kaggle T4
+  runner (S10, #16) (#59)", merged 2026-12-30 after Sourav's "ok"; the PR text said `Closes #16`, so
+  issue #16 is closed). The branch `feat/16-triton-decode` had 24 commits (`gh pr view 59`); the
+  squash is 43 files, 6769 insertions and 242 deletions (`git diff --shortstat` of `fb11c31~1` to
+  `fb11c31`, measured for this close-out). It added:
+  - The kernel, `nanoserve/attention/triton_paged.py`: `paged_attention_triton`, one Triton program
+    per (sequence, KV head) that walks the sequence's block table and loads a whole KV block with
+    one masked load, handles the grouped-query mapping and the sliding window, keeps an online
+    softmax in float32, and computes slot offsets in int64. A step in which any sequence carries
+    more than one token runs `paged_attention_reference` unchanged (the one designed fallback).
+    Triton is imported on the first launch, never at import.
+  - The wiring: `attention_backend="triton"` now builds on a CUDA host with Triton
+    (`_check_attention_backend(attention_backend, device)`, `PagedCausalLM._attention`), and
+    `ModelRunner` passes `block_tables` and `seq_lens` (`build_block_tables`) on that backend only.
+  - The runner: `scripts/kaggle_run.py` (with `scripts/kaggle_probe.py` and
+    `scripts/kaggle_link_gemma.py`, which run inside the kernel), the four `make kaggle-*` targets,
+    the README "Kaggle (free T4, CUDA)" subsection, `KAGGLE_USERNAME` in `.env.example`, and one
+    narrow `.gitleaks.toml` allowlist for the Gemma sha256 manifest lines.
+  - The tests: `tests/test_triton_paged.py`, `test_cuda_engine.py`, `test_cuda_parity.py`,
+    `test_attention_backend.py`, `test_tolerance_tables.py`, `test_kaggle_run.py`,
+    `test_kaggle_probe.py` and `test_kaggle_link_gemma.py`; the helpers `tests/cuda_helpers.py` and
+    `tests/t4_helpers.py`; `NANOSERVE_REQUIRE_CUDA` in `tests/conftest.py`; a `cuda` parameter on the
+    sampler tests' `device` fixture; and additions to `tests/test_{golden,model_runner,imports,
+    conftest_markers,config,smoke,qwen3,gemma3,paged_attention}.py`, `tests/golden_helpers.py` and
+    `tests/paged_helpers.py`.
+  - The T4 golden ids, `tests/golden/Qwen__Qwen3-0.6B.cuda.float16.json` and
+    `tests/golden/google__gemma-3-1b-it.cuda.float16.json`, recorded with the reference backend by
+    `scripts/record_golden.py --device cuda --dtype float16` (`--dtype` is new; the CPU and MPS
+    files did not change). Each file has an `env` entry.
+  - `scripts/smoke.sh` reads `NANOSERVE_DEVICE` and `NANOSERVE_ATTENTION_BACKEND`, so the tiny smoke
+    runs on CUDA with the Triton backend.
+  - The plan, `docs/superpowers/plans/2026-12-07-s10-triton-kaggle.md`.
+- This PR (the S10 close-out, branch `docs/16-s10-close-out`, cut from `main` at `fb11c31`,
+  `Refs #16`) rewrites this file, fills in the plan's Outcome note and sets S10 to done in
+  `docs/progress.yml`. Merging it is Sourav's call and has not been asked yet (an earlier approval
+  never carries over).
+- PR #57 (S09's second PR) merged as `01f2a33`. PR #58, which moves the links to the new repository
+  address, was still open when this file was written, so S10's own lines keep the links that `main`
+  has: the repository is now `daharalabs/nanoserve` (the old address redirects), while the README
+  links and `REPO_URL` in `scripts/kaggle_run.py` still say `sourav-dhar/nanoserve` (risk 38).
+- Open issues after S10: not re-counted for this close-out (no `gh issue list` was run). Issue #16
+  is closed by PR #59; #13 was to close with PR #57 (its plan gave it `Closes #13`). The next ones
+  are #14, #15 and #18 (S11, derived from the row rule).
 - S08 evidence, from the session ledger, the task, fix-wave, and gates reports, the two PR
   reviews, and my own CI-log reads for this close-out (Apple M6, torch 2.15.0, transformers
   5.22.2; the Linux CI runner runs the tiny-checkpoint tests only). The ledger and reports live in
@@ -958,6 +1010,139 @@ blocks (which are not headings of their own):
     left listening on port 8000. A first run on a machine without the weights would download
     about 1.5 GB (not measured here). No code change.
 
+- S10 evidence, from the session ledger (`.superpowers/sdd/2026-12-07-s10-triton-kaggle/progress.md`,
+  not committed; the authority for what happened), the task, fix and final-review reports in the same
+  folder, the T4 run logs left in `artifacts/kaggle/` (not committed), and the merged code. Every
+  number below is quoted from one of those sources or measured for this close-out; derived
+  arithmetic is labelled. T4 numbers are evidence, never a headline (design section 3).
+  - The T4 environment (probe run 1 of 2026-12-07 and every later log). Two Tesla T4 (capability
+    (7, 5); the tests use device 0), driver 580.178.04, Python 3.12.3 (`uv venv --python 3.12`),
+    torch 2.15.0+cu132 (`torch.version.cuda` 13.2, arch list `sm_75` to `sm_120`), Triton 3.9.0,
+    transformers 5.22.2 (from the golden files). The `cu126`, `cu128` and `cu130` PyTorch indexes
+    host no torch 2.15.0 wheel for cp312; only `cu132` does (checked on 2026-12-07 at
+    `https://download.pytorch.org/whl/<index>/torch/`). The kernel passes that index as the extra
+    index (`uv` prefers an extra index to PyPI). PyPI's torch also reports `+cu132`, so the version
+    assert alone does not prove the origin; run 2's `uv` output printed `+ torch==2.15.0+cu132` from
+    `--extra-index-url https://download.pytorch.org/whl/cu132`, which does. The install
+    resolved without the `nvidia-*` pin conflict that run 1's reading had feared (the ledger: all
+    19 packages resolved). Triton 3.9
+    warns "TRITON_DEFAULT_FP_FUSION is unset" (floating-point fusion is on by default in 3.9 and off
+    by default in 3.10, per the warning), so the kernel passes `enable_fp_fusion=True` and the
+    runner exports `TRITON_DEFAULT_FP_FUSION=1` (Ruling K2).
+  - The Kaggle side, as the runs showed it. The CLI is 2.2.5 and has no cancel command: `kaggle
+    kernels` lists `list`, `files`, `get`, `init`, `push`, `pull`, `output`, `status`, `logs`,
+    `update`, `delete` and `topics`, and a queued kernel is removed with `kaggle kernels delete -y`.
+    `status` prints `KernelWorkerStatus.QUEUED` (and RUNNING, COMPLETE), which the runner reads
+    case-insensitively. A 36-character kernel title was accepted (the 50-character limit in the code
+    is the documented one and was not tested). Run 1 (the probe, 4 tests) went from push to complete
+    in 2 min 16 s on the Mac's clock, and Kaggle started run 7 in about 4 minutes (ledger). The
+    queue can stall for hours: on 2026-12-07 runs 4, 5 and 6 sat `QUEUED` (run 4 about 2.6 hours at
+    the last look; run 6 reached the runner's own deadline, exit 12, about 90 minutes after its
+    push, derived from the two times in the ledger) while no GPU run had started since run 3, and
+    the controller's note for this close-out reports a stall of hours again on 2026-12-30 (the
+    ledger records the window mutant re-run as queued); the jobs started in the end. The runner's
+    deadline used the monotonic clock, which stops while the Mac sleeps (39 polls in about 2.5
+    hours, the 90-minute deadline did not fire); it now uses wall time (`clock()` in
+    `scripts/kaggle_run.py`, commit `98433b1`). An attached dataset mounts at
+    `/kaggle/input/datasets/<owner>/<slug>`; the old layout `/kaggle/input/<slug>` is also handled
+    by `scripts/kaggle_link_gemma.py`. A kernel pushed through the API did not get the Kaggle Models
+    mount (`/kaggle/input` was empty although the pushed metadata held `model_sources`; the files
+    API answered 403 for the same instance although the web page showed the license consented), and
+    `kaggle_secrets` raised `ConnectionError` in an API-pushed kernel (runs 9 and 10), so Gemma 3 1B
+    travels as the private dataset (Decisions).
+  - Kernel resources (run 2, `test_kernel_resources`): `n_regs` 96 for the Qwen3 shape (16 query
+    heads, 8 KV heads, head_dim 128) in float16 and float32; for the Gemma 3 shape (4, 1, 256) 231
+    in float16 and 167 in float32 (the Task 2 review put the per-thread limit at 255); `n_spills` 0
+    in all four. The plan's fallback (one program per query head) was not needed. Only block size 16
+    was measured for the real shapes (risk 40).
+  - Measured tolerances, all on the T4 above, each set by S04 plan rule R11 (the smallest one-digit
+    number at least 10 times the measured maximum; the measurement and platform are in a comment
+    beside each table, which this list was checked against):
+
+    | Table (file) | Measured maximum | Tolerance |
+    |---|---|---|
+    | `KERNEL_TOL` (`tests/test_triton_paged.py`), 98 cases per dtype | float16 4.8828125e-4 (75 of 98 cases exactly 0.0); float32 1.430511474609375e-6 | float16 5e-3; float32 2e-5 |
+    | `MODEL_TOL` (same file), tiny Qwen3 and tiny Gemma 3, 9 steps each | float16 3.90625e-3; float32 4.291534423828125e-6 | float16 4e-2; float32 5e-5 |
+    | sampler `TEMP_TOL["cuda"]` (`tests/test_sampler.py`) | 2.320885717703447e-3 | 3e-2 |
+    | sampler `TOPK_TOL["cuda"]` | 3.3186553143081388e-3 | 4e-2 |
+    | sampler `TOPP_TOL["cuda"]`, with `TOPP_CUDA_DRAWS` = 4 times `N_ROWS` | 2.462499999999923e-3 (3.074999999999939e-3 with `N_ROWS` draws, which broke the separation check) | 3e-2 |
+    | sampler `THIRDS_TOL["cuda"]` | 3.8416666666666877e-3 | 4e-2 |
+    | `HF_FP16_TOL` (`tests/test_cuda_parity.py`), first-token logits against Hugging Face in float16 | Qwen3 0.037109375; Gemma 3 0.03125 | 0.4 for both |
+    | `TEACHER_TOL` (same file), 16 teacher-forced decode steps, Triton against reference | Qwen3 0.0546875; Gemma 3 0.078125 | Qwen3 0.6; Gemma 3 0.8 |
+
+    The sampler tables keep the separation check (`SEPARATION = 4`): four tolerances stay below the
+    distance of the wrong variant. TOPP is the case where R11 first gave 4e-2, whose four times
+    (0.16) is above the 0.1375 of the no-nucleus variant; the plan's D9 rule (more samples, not a
+    smaller separation) fixed it. The HF and teacher tolerances are below the smallest measured
+    top-two gap of the reference (HF: 4.078125 for Qwen3 and 1.140625 for Gemma 3; teacher-forced:
+    3.265625 and 6.15625), so the argmax assertions stay meaningful. There were 0 argmax flips in
+    the teacher-forced runs, and the prefill difference was 0.0 on both models (the prefill runs the
+    reference on both sides). The prompts were 611 tokens (Qwen3) and 595 tokens (Gemma 3), so the
+    Gemma 3 run crosses its 512-token window. `tests/test_tolerance_tables.py` fails on any `inf`
+    in a table (the measurement commits held `float("inf")`).
+  - The T4 results (Kaggle logs left in `artifacts/kaggle/`; the ledger has the earlier runs).
+    `cuda`: 286 passed, 2 skipped (BF16 is not run on the T4; one case cannot be built), 2937
+    deselected, 77.56 s of pytest, at `2cec2e8`. `cuda-parity`: 10 passed, 72.47 s, at `28cb5d9`.
+    `smoke` (tiny checkpoint, `NANOSERVE_DEVICE=cuda`, `NANOSERVE_ATTENTION_BACKEND=triton`): exit
+    0, at `28cb5d9`. The commits after `2f879d4` changed `scripts/kaggle_run.py`, tests, the
+    README, `.gitleaks.toml` and docs and nothing under `nanoserve/`, so the kernel and model facts
+    stand for the merged code. The Triton backend's greedy ids against the T4 golden files, reported
+    and not asserted (two correct kernels can differ at a near-tie in float16): 5 of 5 Qwen3 cases
+    and 6 of 6 Gemma 3 cases match in full (ledger, confirm run). The engine tests ran 125 kernel
+    launches and 1 mixed step on each tiny model.
+  - The mutants (each applied on a throwaway branch, run on the T4, never merged). `mut/16-gqa` (the
+    GQA mapping mutated), run 3 at `8008ce6`: 172 failed, 37 passed, so it is caught.
+    `mut/16-window-2` (the window rule mutated, `c73567a`, cut from `2f879d4`), run on 2026-12-30:
+    152 failed, 134 passed, 2 skipped, exit 1, so it is caught. The first window mutant's kernel was
+    deleted from Kaggle while it sat queued (Sourav's "Delete stuck mutant kernel") and re-run as
+    `mut/16-window-2`. The CPU mutant that inverts the any-prefill dispatch failed 16 tests.
+  - Gemma 3 1B in float16 on the T4 (probe, `cuda-parity` run): the final hidden states and the
+    last-row logits of one prefill of the past-window prompt are finite, and the largest absolute
+    value among the finite final hidden entries is 2.726e4, against the float16 maximum of 65504
+    (derived: about 2.4 times below). The probe logs the final hidden states and the logits, not
+    each layer (the forward exposes no per-layer output, Ruling P1), so an intermediate overflow
+    that recovered would not show. `T4_DTYPE` in `tests/golden_helpers.py` is float16 for both
+    models, and the float32 route (`default_dtype("cuda")` is float32 on a T4) stays available.
+  - Kaggle runs. The ledger numbers runs 1 to 12: 1 the probe; 2 `cuda` (kernel measurement); 3 the
+    GQA mutant; 4 the first window mutant (deleted while queued); 5 `cuda` at `1cee99b` (measured
+    `MODEL_TOL`); 6 a re-push of `cuda` at `e5bdf0a` (the output fetched for it was run 5's version;
+    run 7 was a new push); 7 `cuda` at `1efb56f`; 8 the TOPP measurement with the larger draw count;
+    9 and 10 the Gemma through a Hugging Face token in a Kaggle secret, which failed; 11
+    `cuda-parity` and 12 `record-golden`, both passed. After run 12 the ledger records three confirm
+    runs (`cuda`, `cuda-parity`, `smoke`) and the `mut/16-window-2` run, and the logs of the last
+    confirm runs are at `2cec2e8` and `28cb5d9`. So there were at least 16 pushes (derived: 12
+    numbered, 3 confirm, 1 mutant re-run); the ledger keeps no total, and the plan's estimate was
+    about 20 with a question to Sourav before the 25th.
+  - Test counts, measured for this close-out on `main` at `fb11c31` with `uv run pytest -m
+    "<selection>" --co -q -o addopts=""` (collection only; 3226 tests collected in all):
+
+    | Selection | Collected |
+    |---|---|
+    | `make test` (`not mps and not cuda and not parity`) | 2605 |
+    | `make test-mps` (`mps and not parity`; the count with `not cuda` added is the same) | 283 |
+    | `parity and not cuda` (`make test-parity`, `test-golden`, `test-server`) | 40 |
+    | `cuda and not parity` (the `cuda` marker on Kaggle) | 288 (286 passed and 2 skipped on the T4) |
+    | `cuda and parity` (the `cuda-parity` marker) | 10 |
+
+    The S09 close-out's `make test` count was 2088 collected at `b4170ab` (the S08 section); the
+    later S09 commits are not re-counted here, so no before-and-after difference is stated. The last
+    CPU runs of the PR's own gates, from the reports, were 2603 passed and 1 skipped (Task 5) and
+    2604 passed and 1 skipped (the final fix), each with 621 deselected.
+  - The reviews (Sonnet at high effort after 2026-12-12, by Sourav's instruction below; the plan
+    review and the reviews up to Task 4's first were Opus at high). Plan review: "Approve with
+    changes", 2 Critical (a stale `complete` believed, and the golden ordering) and Important
+    findings, all folded into the plan before commit. Task 1: 2 Important (the probe needed the
+    Gemma mount that was unknown, and a stale `error` was believed at once), one fix round, clean;
+    its probe follow-up (K1 to K3) and the K4 fix were re-reviewed clean. Task 2: approved, 0
+    Critical, 0 Important. Task 3: approved, 0 Critical, 0 Important. Task 4: 1 Important (the
+    unseeded generator test would fail on CUDA), fixed (Ruling T4a), re-review approved. The
+    whole-branch review of PR #59 (`final-review.md`, by Sonnet 5.5 at high effort): ready to merge,
+    0 Critical, 0 Important and 13 minors; M1, M2 and M3 were fixed in `98433b1`, and the rest are
+    in risks 36 and later below. A gitleaks false positive on the manifest lines (5
+    `generic-api-key` findings in `3e54e14`) was fixed in `28cb5d9` with an allowlist entry that
+    needs the rule, the file and a whole manifest-shaped line to match; its proof is in
+    `gitleaks-fix-report.md`.
+
 ## Design row to GitHub issue
 
 Use ISSUE numbers, not design row numbers, in branch names (`feat/<issue#>-<slug>`) and in
@@ -976,7 +1161,9 @@ close-out PR #53 (`Refs #11, #12`). S09 is row #12, so issue #13 "[S09] Benchmar
 with `gh issue view 13`: its body cites design section 7 row #12), merged as PR #56 (squash commit
 `642c9c4`, `Refs #13`) and finished by this PR (the measured row and this close-out, `Closes
 #13`). S10 is row #15, so issue #16 "[S10] Triton decode kernel" (checked with `gh issue view 16`:
-its body cites design section 7 row #15 and roadmap session S10).
+its body cites design section 7 row #15 and roadmap session S10), merged as PR #59 (squash commit
+`fb11c31`, `Closes #16`) and followed by this close-out PR (`Refs #16`). S11 is rows #13, #14 and
+#17, so issues #14, #15 and #18 (derived from the rule above).
 
 Later milestones have no design row number:
 
@@ -2062,13 +2249,176 @@ Decisions made during the S09 session:
     the controller in `457cab7`, RED shown; nit 3 was left.
   - The review of this PR is still to come; this file records no verdict for it.
 
-## Interfaces now frozen for S10 to S11
+Rulings from the S10 plan (D1 to D15), as they landed in the code. The plan is
+`docs/superpowers/plans/2026-12-07-s10-triton-kaggle.md`; where a later ruling or a finding changed a
+decision, the entry says so (the code and the README are the source of truth):
 
-The sections below carry every earlier session's interfaces unchanged unless a line says an S08
-or S09 change; the S08 interfaces (the async engine, the HTTP contract, the examples, and the
-scripts) are in the block that starts "Async engine, server, examples, and scripts", and the S09
+- D1 Kernel shape: the grid is `(num_seqs, num_kv_heads)`, and a program owns the `group = Hq //
+  Hkv` query heads of one KV head (the `repeat_interleave` pairing). Tiles are padded to powers of
+  two (`G_PAD`, `D_PAD`, `BS_PAD`) with masks on the loads, so a group of 3, a head dim and a block
+  size that are not powers of two work. `num_warps` is 4 (`_NUM_WARPS`); there is no `tl.dot` and no
+  autotuning. The fallback (one program per query head) was not needed (run 2: no spills).
+- D2 Window: for a decode token at `p = seq_len - 1` the live keys are `c` with `p - w < c <= p`,
+  so the loop starts at block `max(0, seq_len - w) // block_size`; `None` means full causal. The
+  rule equals the reference's.
+- D3 `paged_attention_triton(query, key, value, kv_cache, layer, meta, scale, *,
+  sliding_window=None, block_tables=None, seq_lens=None)`. It runs the reference's `_validate`
+  first, sends any step with a query length above 1 to `paged_attention_reference`, and otherwise
+  needs int32 contiguous `block_tables` and `seq_lens` on the pool's CUDA device (`ValueError`
+  naming the argument). The values inside the tables are not checked (a sync per layer).
+- D4 `_check_attention_backend(attention_backend, device)` in `nanoserve/model/base.py`:
+  `"reference"` passes; `"triton"` needs a CUDA device string (`ValueError`) and an importable
+  Triton found with `find_spec` (`ImportError` naming the `triton` extra); anything else is a
+  `ValueError` that lists both names. `build_model` calls it on the resolved device before the
+  checkpoint is located, and the constructor calls it again. The S04 `NotImplementedError` naming
+  S10 is gone.
+- D5 `build_block_tables(block_ids, seq_lens, device)` in `nanoserve/engine/model_runner.py` (int32,
+  rows right-padded with 0, one host-to-device copy each). `ModelRunner.execute` builds the tables
+  only when `model.attention_backend == "triton"`; the reference path still calls `forward` with
+  four positional arguments, so the CPU and MPS golden ids did not move.
+- D6 The Kaggle host environment is pinned, never Kaggle's own torch: `pip install uv`, `uv venv
+  --python 3.12 /tmp/venv`, the lock's other packages from `uv export --frozen --extra dev --extra
+  triton --no-hashes --no-emit-project` with the torch line removed, the project with
+  `--no-sources --no-deps -e .`, then `torch==2.15.0` from the cu132 index (the probe's finding K1;
+  the plan's first guess was cu126). Before pytest the kernel asserts a CUDA build, `sm_75` in the
+  arch list and `torch.__version__ == "2.15.0+cu132"`. Nothing calls `uv run` in the kernel.
+- D7 `NANOSERVE_REQUIRE_CUDA=1` turns a cuda skip into a collection error (`pytest.UsageError`),
+  only when a collected item carries `cuda`; the hook is `trylast`, so `-m` has already deselected.
+  The Kaggle runner always sets it. This resolves risk 1's skip half.
+- D8 `scripts/kaggle_run.py` changed from the roadmap's line (D15 below). The kernel files are
+  generated per run with a fresh nonce; the local side accepts a log only with this push's nonce and
+  the pinned commit on the first line and the same nonce on the last non-empty line.
+- D9 Tolerances: a measurement commit holds `float("inf")` and records `measure_*` properties into
+  `junit.xml`; the next commit sets the value by R11. The guard `tests/test_tolerance_tables.py`
+  (Ruling T4b) fails on any `inf`. The measured values are in the S10 evidence table.
+- D10 Budget: free T4 quota, about 20 runs planned, ask before the 25th; the ledger has no total
+  (S10 evidence, "Kaggle runs").
+- D11 `default_dtype("cuda")` is float32 on the T4 (no native BF16; `torch.cuda.is_bf16_supported()`
+  says True there only with emulation counted); the CUDA tests pass `dtype=torch.float16`
+  explicitly and also cover float32. BF16 through the kernel is not tested; an A100 run in S11 is
+  its first.
+- D12 T4 golden ids were recorded for both models with the reference backend in float16
+  (`tests/golden/<model>.cuda.float16.json`, with `env`). `HF` is not run on cuda
+  (`hf_match_len` is `None`, as for MPS). The Triton backend's ids are reported against them, not
+  asserted (`test_triton_ids_against_golden_report`). Determinism across Kaggle hosts is unmeasured;
+  the `env` comparison in the golden test names a differing image or driver.
+- D13 Real-model checks on the T4 (`cuda` and `parity`): (a) first-token logits against Hugging Face
+  in float16 (`HF_FP16_TOL`); (b) 16 teacher-forced decode steps, Triton against reference
+  (`TEACHER_TOL`), with the greedy argmax checked wherever the reference's top-two gap exceeds the
+  bound. CHANGED during the session: Gemma 3 1B does not come from Kaggle Models. The Models mount
+  never appeared for a kernel pushed with the API token and a Kaggle secret holding a Hugging Face
+  token raised `ConnectionError` from `kaggle_secrets` in API-pushed kernels (runs 9 and 10), so
+  Sourav chose a private Kaggle dataset, `<user>/nanoserve-gemma-3-1b-it`, of the eight files of
+  `./models/google__gemma-3-1b-it` (sha256 manifest `GEMMA_MANIFEST` in `scripts/kaggle_run.py`,
+  checked file by file in the kernel). The Gemma license applies to that dataset, so it stays
+  private. No Hugging Face token goes to Kaggle, and `tests/test_kaggle_run.py` pins that no script
+  names the secret route.
+- D14 The flaky `test_runner_matches_paged_runner_and_hf` (risk 17): the ledger records no CI flake
+  during S10, and `VS_PAGED` is still exactly 0; risk 17 stays open and was not re-measured.
+- D15 The interface changes are listed under "Interfaces: S10" below; the roadmap's cross-session
+  `scripts/kaggle_run.py` line is superseded by them.
+
+Decisions made during the S10 session:
+
+- Sourav's own instructions and approvals, quoted from the ledger and from the close-out brief (not
+  rulings made on his behalf):
+  - 2026-12-07: "start S10".
+  - 2026-12-07, asked why the plan had no Gemma 3 1B and no T4 goldens: "okay..but why are we not
+    using gemma 3 1b and no golden files for the t4". He then picked "Include via Kaggle Models
+    (Recommended)" for Gemma and "Record T4 goldens (Recommended)" for the goldens.
+  - 2026-12-07, after the revised plan listed four asks (approve the plan with subagent-driven
+    execution, a Kaggle budget of about 20 free T4 runs with a question before run 25, accept the
+    Gemma license on kaggle.com, confirm the Kaggle user name): "approved". The license acceptance
+    is an action on his side, so the controller checked it (the Kaggle model page showed "You've
+    consented to the license for Gemma 3" in his logged-in Chrome) and did not assume it.
+  - 2026-12-07, on the stuck queue: "Re-push one at a time (Recommended)", then "Delete stuck mutant
+    kernel", then "Pause; retry tomorrow (Recommended)".
+  - 2026-12-12: "go ahead..donot use opus anywhere wihtout asking me going forward". Every
+    subagent and review since then is Sonnet at high effort unless he approves Opus (the standing
+    rule, memory "no-opus-without-asking"; it overrides `~/.claude/CLAUDE.md`).
+  - When Gemma did not mount (finding G2), among three options he chose "fix the access"; the
+    controller proposed a cheap diagnostic run first.
+  - "hf token", for the route that puts a Hugging Face token in a Kaggle secret (it failed in runs
+    9 and 10; the ledger does not date this answer).
+  - For the private Kaggle dataset of the Gemma files he chose "option 1" (the ledger has it as
+    "1").
+  - 2026-12-30: "open PR 1 now and edit the issue", and for the merge of PR #59: "ok".
+  - The merge of this close-out PR has not been asked yet; an earlier approval never carries over.
+- The commit trailer is now `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (the model
+  that wrote the commits; it replaces the S01 text `Claude <noreply@anthropic.com>` for new commits).
+  The first 12 commits of `feat/16-triton-decode` (up to `e5bdf0a`) carry the older trailer; the
+  squash message carries the new one. PR bodies still end with "Generated with Claude Code".
+- Every `Ruling:` line in the session ledger (made by the controller, the main session, on
+  Sourav's behalf unless a line above says otherwise), with what it costs if wrong, as the ledger
+  writes it:
+  - P1 (pre-flight): Task 1 adds `scripts/kaggle_probe.py`, run by `run.py` with the venv's Python
+    after the install on every marker (environment, the `/kaggle/input` tree, the Gemma manifest,
+    and a Gemma float16 prefill of a 600-token past-window prompt that logs `isfinite` of the final
+    hidden states and logits), because `run.py` is standard library only and the plan named no home
+    for that code. Its result is diagnostic and never changes the exit code. Cost if wrong: an
+    intermediate-layer overflow that recovers to finite goes unseen; the D13 tests would still fail
+    on bad numbers.
+  - P2: `test_kernel_resources` asserts that the compiled kernel exposes integer `n_regs` and
+    `n_spills` (so it checks something) and records them. Cost if wrong: none.
+  - P3: Task 4's "golden cases fail" clause is void, because the cuda golden pairs exist only from
+    the second D12 commit. Cost if wrong: none.
+  - T1a: the Gemma constants start empty and no model source is attached while the version is
+    `None`. Cost if wrong: one extra commit.
+  - T1b: `TORCH_CUDA_INDEX_URL` starts at cu126 pending the probe. Cost if wrong: one probe rerun
+    (it was wrong: K1).
+  - T1c: in-kernel exit codes 6 (a setup step failed) and 7 (a step used up its time budget) are
+    kept; they collide with neither the local 10 to 15 nor pytest's 0 to 5. Cost if wrong: one
+    rename. Recorded as an interface below.
+  - T1d: until the stale-output cleanup existed, the controller deleted `artifacts/kaggle/<slug>/`
+    before every run and read numbers only from a log whose nonce matched. Cost if wrong: none.
+  - T1e: the probe ran without the Gemma source (Kaggle still answered 403 on the files), and the
+    Gemma manifest and float16 checks moved to the first run with the source attached. Cost if
+    wrong: none in runs; the Gemma facts arrived later.
+  - K1: `TORCH_CUDA_INDEX_URL` is `https://download.pytorch.org/whl/cu132`, passed as the extra
+    (preferred) index with PyPI as the default, and the probe asserts `torch.__version__ ==
+    "2.15.0+cu132"`. Cost if wrong: one rerun.
+  - K2: launches pass `enable_fp_fusion=True` (today's default, pinned against 3.10's change) and
+    the runner exports `TRITON_DEFAULT_FP_FUSION=1`. Cost if wrong: none.
+  - C1 (concurrency): the Task 1 probe follow-up and Task 2 ran at the same time on one worktree,
+    each staging only its own files by path (disjoint file sets); this knowingly broke the skill's
+    no-parallel-implementers rule to save a serial wait on the kernel, and was extended to three
+    writers later. Cost if wrong: a mixed commit, which the per-task review packages would have
+    caught.
+  - K4: the runner's pytest commands add `-o junit_family=xunit1` (200 `PytestWarning`s said
+    `record_property` is incompatible with `xunit2`). Cost if wrong: none.
+  - G1: `GEMMA_MODEL_VERSION = 1` (the instance's version number from `kaggle models get
+    google/gemma-3`; 2,039,043,400 bytes) and the next run proves the mount. Cost if wrong: that
+    run's probe reports no mount. It was wrong in effect: the mount never appeared (G2), and the
+    constant is gone with the Models route.
+  - T3a: the `MODEL_TOL` commit also asserts the reference logits finite and accumulates with a NaN
+    check (Python's `max()` drops a NaN). Cost if wrong: a bound set from a run that hid a NaN; the
+    next run would have failed loudly.
+  - T4a: the unseeded-rows generator test gets its own cuda expectation measured on the T4 (the
+    same seed reproduces batched draws over 12 steps; a batched call advances the shared
+    generator; batched row 0 equals serial row 0 on step 1 only), because batched and serial draws
+    differ on CUDA (run 7: batched `[33, 2, 19, 34]` against serial `[33, 2, 21, 45]`). Cost if
+    wrong: one more run.
+  - T4b: the tolerance commit adds the no-infinity guard test and the two KV-sizing measurements
+    (`measure_cuda_free_kv_bytes`, `measure_cuda_pool_blocks`). Cost if wrong: none.
+  - T4c: TOPP on cuda follows D9: more draws (`TOPP_CUDA_DRAWS`), not a smaller `SEPARATION`.
+    Cost if wrong: one more run.
+- Other decisions the ledger records without a `Ruling:` line: findings K1 to K4 and G2 (above and
+  in the evidence); the Task 2 no-window deviation (a window as long as a block-table row, so
+  `start` is 0), which the Task 2 reviewer ruled exactly equivalent; the controller proposing the
+  diagnostic run before a new Kaggle token; the Task 5 cleanup leaving some minors open on purpose
+  (risks 36 to 44); the pre-merge fixes M1 to M3.
+- Review outcomes are in the S10 evidence ("The reviews").
+
+## Interfaces now frozen for S11 to S12
+
+The sections below carry every earlier session's interfaces unchanged unless a line says an S08,
+S09 or S10 change; the S08 interfaces (the async engine, the HTTP contract, the examples, and the
+scripts) are in the block that starts "Async engine, server, examples, and scripts", the S09
 interfaces (the `/health` body, the engine stats, the env stamp keys, and the `bench` package) are
-in the block that starts "Benchmark harness, `/health` body, engine stats, and the env stamp".
+in the block that starts "Benchmark harness, `/health` body, engine stats, and the env stamp", and
+the S10 interfaces (the Triton backend, the backend check, the runner's block tables, the Kaggle
+runner and its exit codes, the T4 goldens) are in the block that starts "CUDA path, the Triton
+backend, and the Kaggle runner".
 
 Config (`nanoserve/config.py`), frozen in S02:
 
@@ -2249,9 +2599,9 @@ in_features)`; no `nn.Module`):
 
 `nanoserve/model/base.py` (S05; moved out of `qwen3.py`):
 
-- `_check_attention_backend(attention_backend: str) -> None`: `"triton"` raises
-  `NotImplementedError` naming S10; any other string but `"reference"` raises `ValueError`. S10
-  relaxes it in this one place; `build_model` and the base constructor both call it.
+- `_check_attention_backend(attention_backend: str, device: str) -> None` (S10 added `device` and
+  relaxed the S05 form, in which `"triton"` raised `NotImplementedError` naming S10): see the S10
+  interfaces; `build_model` and the base constructor both call it.
 - `PagedCausalLM(weights, config, device, dtype, attention_backend="reference")`: the shared base.
   The constructor checks the backend, then the weight dict against the config: a missing key, a
   wrong shape, a wrong dtype, or a wrong device type raises `ValueError` listing up to the first
@@ -2969,6 +3319,87 @@ cross-session `bench` line (`run_sweep(...)`, `compute_metrics(...)`, a schema w
   `tests/server_helpers.UvicornServer`. The fixtures are `tests/fixtures/sharegpt_fixture.json` and
   `tests/fixtures/bench/{nanoserve_fixture,vllm_fixture}.json` with `expected_results.md`.
 
+CUDA path, the Triton backend, and the Kaggle runner, frozen in S10. The plan
+(`docs/superpowers/plans/2026-12-07-s10-triton-kaggle.md`) and the code are the source. The
+roadmap's cross-session `scripts/kaggle_run.py` line (`--marker <cuda|bench>`, the log at
+`artifacts/kaggle/<branch>.log`) is superseded by what follows (D15):
+
+- `nanoserve.attention.paged_attention_triton(query, key, value, kv_cache, layer, meta, scale, *,
+  sliding_window=None, block_tables=None, seq_lens=None) -> torch.Tensor`, exported from
+  `nanoserve.attention` next to `paged_attention_reference` (the same shapes, dtype rules and
+  `ValueError`s). Any `meta.query_lens` entry above 1 returns the reference's result (the tables
+  are not read). Otherwise `block_tables` is a 2-D contiguous int32 tensor with one row per
+  sequence and at least one column, `seq_lens` a 1-D contiguous int32 tensor of the context lengths
+  including the token written this step, both on the pool's CUDA device; a missing or malformed one
+  is a `ValueError` naming the argument. The values inside are not checked. The pool is written
+  before the kernel is imported (risk 36). The module imports no Triton until the first launch
+  (`_load_kernel`, `_launch`, which the tests wrap to count launches); `num_warps` is 4 and
+  `enable_fp_fusion=True`.
+- `nanoserve.model.base._check_attention_backend(attention_backend: str, device: str) -> None`: it
+  replaces the S05 one-argument form (the `NotImplementedError` naming S10 is gone). `"reference"`
+  passes; `"triton"` needs `torch.device(device).type == "cuda"` (`ValueError`; `"cuda:0"` is fine)
+  and Triton found by `importlib.util.find_spec` (`ImportError` naming the `triton` extra); any
+  other name is a `ValueError` that lists both. `build_model` calls it after `resolve_device` and
+  before the checkpoint is located; `PagedCausalLM.__init__` calls it with its `device`.
+  `PagedCausalLM._attention(q, k, v, kv_cache, layer, meta, *, sliding_window, block_tables,
+  seq_lens)` is the one dispatch; `Qwen3ForCausalLM.forward` and `Gemma3ForCausalLM.forward` call it
+  and keep their signatures (`block_tables` and `seq_lens` are optional keywords of `forward`).
+- `nanoserve.engine.model_runner.build_block_tables(block_ids: list[list[int]], seq_lens: list[int],
+  device: str) -> tuple[Tensor, Tensor]` (int32, `(num_seqs, max_blocks)` right-padded with 0 and
+  `(num_seqs,)`; `ValueError` for an empty batch or unequal lengths). `ModelRunner.execute` passes
+  `block_tables=` and `seq_lens=` to `forward` only when `model.attention_backend == "triton"`; the
+  reference path is called with four positional arguments and no keywords
+  (`tests/test_model_runner.py` asserts that).
+- `NANOSERVE_ATTENTION_BACKEND` and `NANOSERVE_DEVICE` reach `scripts/smoke.sh` unchanged (with
+  `SMOKE_TINY=1` the device is `NANOSERVE_DEVICE` when set, else `cpu`).
+- `NANOSERVE_REQUIRE_CUDA=1` (read by `tests/conftest.py`): when CUDA is unavailable and a collected
+  item carries `cuda`, collection raises `pytest.UsageError("NANOSERVE_REQUIRE_CUDA=1 but CUDA is
+  not available")` instead of skipping. `tests/conftest.py` stays self-contained.
+- `python scripts/kaggle_run.py --branch <name> --marker <cuda|cuda-parity|record-golden|smoke>
+  [--gpu t4] [--user <kaggle user>] [--timeout-min 60] [--dry-run]` (`main(argv=None) -> int`).
+  `bench` is accepted by the parser and refused with a message: the Kaggle bench marker arrives in
+  S13. `--branch` must match `^[A-Za-z0-9._/-]+$` and exist on `origin`; the commit pinned is the
+  one `origin` holds (push first). `--user` defaults to `KAGGLE_USERNAME`; credentials come from
+  `KAGGLE_API_TOKEN`; the binary is `KAGGLE_CLI` or `kaggle` on the path. The log and files land in
+  `artifacts/kaggle/<slug>/` where `<slug>` is the lowercase branch with runs of other characters
+  turned into `-`, plus `-<marker>`: `run.log`, `junit.xml`, `exit_code`, and `golden/` for
+  `record-golden`. The kernel id is `<user>/nanoserve-<slug>`. The markers run `pytest -m "cuda and
+  not parity"`, `-m "cuda and parity"` (after downloading Qwen3-0.6B and linking Gemma), the
+  recorder for both models with `--device cuda --dtype float16`, and the tiny smoke with
+  `NANOSERVE_DEVICE=cuda NANOSERVE_ATTENTION_BACKEND=triton`.
+- The runner's exit codes: 0 to 5 are pytest's or the smoke's, passed through; 6 a setup step in the
+  kernel failed (clone, install, the CUDA-build assertion, a download, or a Gemma file that differs
+  from `GEMMA_MANIFEST`); 7 a kernel step used up its time budget; 10 bad arguments, or the CLI or
+  the user is missing; 11 the push failed; 12 the local deadline passed (the kernel may still be
+  running on Kaggle); 13 Kaggle reported `error` or `cancel*` (the output is still fetched); 14 the
+  log is stale or foreign (nonce or commit mismatch); 15 no exit line; 16 the Gemma dataset is not
+  under `/kaggle/input`. Any other code in the kernel's exit line is reported as 1 (risk 42). The
+  kernel always exits 0 itself, so a Kaggle `error` means infrastructure.
+- The generated kernel: a private script kernel, `enable_gpu` and `enable_internet` true,
+  `dataset_sources` holding `<user>/nanoserve-gemma-3-1b-it` for `cuda-parity` and `record-golden`
+  only. `run.py` is standard library only, clones into `/tmp/nanoserve`, writes only `run.log`,
+  `junit.xml`, `exit_code` and `golden/` into `/kaggle/working`, starts its log with
+  `NANOSERVE_KAGGLE_RUN=<nonce> COMMIT=<sha>` and ends it with `NANOSERVE_KAGGLE_EXIT=<n>
+  NONCE=<nonce>`. The poll is every 30 s; the local deadline is the push timeout plus 30 minutes,
+  on the wall clock. `scripts/kaggle_probe.py` and `scripts/kaggle_link_gemma.py` run in the kernel
+  (the link script exits 16 when the dataset is missing and 1 on a manifest difference).
+- Makefile: `kaggle-cuda`, `kaggle-cuda-parity`, `kaggle-record-golden` and `kaggle-smoke` run `uv
+  run --env-file $(ENV_FILE) python scripts/kaggle_run.py --branch $(BRANCH) --marker <marker>`
+  (`ENV_FILE` defaults to `.env`, `BRANCH` to the current branch). `.env.example` has
+  `KAGGLE_API_TOKEN` and `KAGGLE_USERNAME`; `.env` is ignored.
+- `scripts/record_golden.py`: `DEVICES` has `"cuda"`; `--dtype` defaults to `default_dtype(device)`
+  (so the CPU and MPS files are unchanged); a CUDA file also holds `env` (`torch`, `cuda`, `triton`,
+  `gpu`, `driver`) and has `hf_match_len` `None`. The file name is `tests/golden/<model with "/" as
+  "__">.cuda.float16.json`. `tests/golden_helpers.py` has `T4_DTYPE = {qwen: float16, gemma:
+  float16}`, and `test_record_golden_dtype_is_the_t4_dtype_of_each_model` keeps the runner's
+  `--dtype` equal to it.
+- Test helpers: `tests/cuda_helpers.py` (a tiny Triton kernel; import only on a CUDA host),
+  `tests/t4_helpers.py` (`count_launches`, `spy_runner`, `StepRecord`, `free_cuda`, `top_two_gap`,
+  `all_finite`, `finite_max`, `teacher_forced_run`), `tests/paged_helpers.py` (the dense oracle,
+  moved out of `test_paged_attention.py` so the kernel tests share it). Every CUDA test carries
+  `@pytest.mark.cuda`, the real-model ones also `parity`, and pass `device="cuda"`. Tolerance tables
+  never hold `inf` (`tests/test_tolerance_tables.py`).
+
 Test helpers (later sessions may reuse them):
 
 - `tests/tiny_model.py`: `TINY_DIMS` (vocab 97, hidden 48, intermediate 80, 5 layers, 6 query
@@ -3161,7 +3592,9 @@ Scripts and test helpers from S02 and S03:
    should consider an environment flag that turns a cuda skip into a failure. A GPU host also
    needs the `dev` extra to run the tests, because `pytest` and `pytest-asyncio` live there (CI uses
    `uv sync --locked --extra dev`); `tokenizers` comes with `transformers` regardless, and the
-   `dev` extra lists it too.
+   `dev` extra lists it too. S10 resolved this for Kaggle (the kernel installs the lock's other
+   packages, then the CUDA torch, checks the build, and sets `NANOSERVE_REQUIRE_CUDA=1`; see "Earlier
+   to-dos that S10 resolved"); S11's Modal and container images still need the same steps.
 2. `vllm` is not in the lock. Linux and macOS resolve the same torch (2.15.0, `+cpu` on Linux),
    numpy, transformers, and fastapi. S11 must install the pinned vLLM inside its own Modal image,
    or as an extra behind `[tool.uv] conflicts` with its own CUDA torch index.
@@ -3170,7 +3603,8 @@ Scripts and test helpers from S02 and S03:
 4. Issue-body polish is deferred to each session's plan: #20 lacks the GPU logit-tolerance gate;
    #25 lacks "golden ids unchanged"; the S10 `scripts/kaggle_run.py` has no issue line; #17 and
    #18 both mention the v0.1.0 tag; #26 should cite design section 12 (not section 3) for the
-   compute policy. (Issue #6 was polished in S04 and now names `ModelConfig.eos_token_ids`.)
+   compute policy. (Issue #6 was polished in S04 and now names `ModelConfig.eos_token_ids`.) S10
+   narrowed the `scripts/kaggle_run.py` item (see "Earlier to-dos that S10 resolved").
 5. Author identity: every commit carries the owner's personal (non-noreply) git email, and
    already-pushed commits stay reachable. The owner chose to leave it as is, and the local git
    author identity stays the same.
@@ -3208,7 +3642,8 @@ Scripts and test helpers from S02 and S03:
     tests and any README claim must say "given the same logits row".
 14. The sampler and the S06 scheduler ran on CPU and MPS only. The sampler's tolerance tables
     are keyed `cpu` and `mps` and its `device` fixture has no `cuda` parameter, so S10 has
-    nothing to run on the T4 until it adds one (see the S10 to-do).
+    nothing to run on the T4 until it adds one (see the S10 to-do). S10 added both (narrowed; see
+    "Earlier to-dos that S10 resolved").
 15. The golden ids and the real-model gates are machine-specific and are not run in CI: the files
     record Apple M6, torch 2.15.0, transformers 5.22.2, and the Linux runner runs only the
     tiny-checkpoint tests (plus the golden tests that read the JSON alone). On another machine
@@ -3375,6 +3810,56 @@ Risks 27 to 35 are new in S09 (27 is the batch scaling seen in the first measure
 35. One run, one seed, 100 requests per point, no repeat: run-to-run variation is unmeasured, so the
     headline carries no error bar. The greedy workload removes sampling noise, but timing on MPS
     varies with load and the Mac was not controlled beyond running under `caffeinate`.
+
+Risks 36 to 46 are new in S10 (the open minors that the whole-branch review and the cleanup pass
+left on purpose, plus what the T4 runs showed). None blocks S11:
+
+36. The pool is written before Triton is imported on a direct call. On a CUDA host without Triton,
+    `paged_attention_triton` writes K and V and then `_load_kernel` raises `ImportError`, against the
+    docstring's "all checks run before the pool is written". The model route is safe, because the
+    constructor checks for Triton with `find_spec`. Fix: call `_load_kernel()` before
+    `kv_cache.write`, or narrow the docstring (final review M7).
+37. `_load_kernel` does `globals()["tl"] = tl` so the kernel body can see the lazy import (final
+    review M8; the "(D1)" and "(D2)" plan labels in the kernel docstring cannot be resolved without
+    the plan). Style only; a module-level placeholder would remove it.
+38. `REPO_URL` in `scripts/kaggle_run.py` is a constant
+    (`https://github.com/sourav-dhar/nanoserve.git`), while the pinned commit comes from the local
+    `origin`. The repository is now `daharalabs/nanoserve` and the old address redirects (the
+    controller's note); no test here clones through the redirect. A fork or a renamed remote would
+    give a commit the clone may not hold, and the kernel would fail at `git checkout` with exit 6
+    after the queue wait. Derive the URL from `git remote get-url origin` when PR #58's link move
+    lands or in S11 (final review M4).
+39. `--timeout-min` has a lower bound (10) and no upper bound: Kaggle's session maximum was not
+    measured or cited, and `FACTS.md` section 0 forbids a guess. `_wait` keeps polling to its
+    deadline if the status command fails every time (a bad token is caught earlier, by the push).
+40. Register use was measured only at block size 16 (the real shapes, run 2), and nothing caps
+    `NANOSERVE_BLOCK_SIZE`. The 3-D register tile is `G_PAD * BS_PAD * D_PAD` floats, so a larger
+    block size with Gemma 3's shape may spill (slow) or fail with Triton's out-of-resources error
+    (loud). It is not wrong, only unmeasured. Record it in the kernel docstring or cap the block
+    size when S14 or S15 touches the kernel (final review M5).
+41. No test exercises the int64 offsets: no test has a pool large enough that a slot times a stride
+    passes 2**31 elements, so removing the `.to(tl.int64)` casts would pass every test (final
+    review M6). The T4's memory would hold such a pool (a sparse one is about 4 GB per pool in
+    float16, derived); a large pool on an A100 could reach it.
+42. Two outcomes share exit code 1 in `scripts/kaggle_run.py`: pytest's "tests failed" and "the
+    kernel returned a code outside the table"; the message on stderr says which (final review M9). A
+    dedicated code such as 17 would be unambiguous.
+43. `uv` is installed unpinned in the kernel (`python -m pip install --quiet uv`), while every other
+    package is pinned from the lock. A new `uv` could change the output of `uv export` (final review
+    M10). Pin it if the golden environment must stay reproducible for longer.
+44. `teacher_forced_run` and the CUDA tests have no `try/finally`, so a failing run keeps its model
+    and pool alive in the traceback until the test ends. This was not changed blind, because the
+    change cannot be exercised without a T4 run. Triton also specializes `stride_bt` and `window`
+    (`== 1` and `% 16`), which only adds compile variants; `do_not_specialize` would remove them.
+    Three arch-independent tests in `tests/test_attention_backend.py` run once per arch parameter.
+45. The T4 goldens were recorded on one Kaggle image (driver 580.178.04, torch 2.15.0+cu132, Triton
+    3.9.0, transformers 5.22.2, Tesla T4). Determinism across Kaggle hosts is unmeasured, so a driver
+    or image change can flip a near-tie in float16; the golden test names any `env` field that
+    differs from the running host, so it reads as an environment change first.
+46. Gemma 3 1B in float16 is close to the format's limit in one place: the largest finite final
+    hidden entry is 2.726e4 against 65504 (about 2.4 times below, derived), and the probe does not
+    look at the layers in between (Ruling P1). The float32 route exists (`T4_DTYPE`,
+    `default_dtype("cuda")`); a later float16 run on other hardware should check the same figure.
 
 New to-dos from S02, by session:
 
@@ -3979,97 +4464,134 @@ Earlier to-dos that S09 resolved:
   1; S09 did not track the 10-first-attempt rule, and its one red `test` run failed in `test_sweep`,
   not in that test), S08 to-dos 3 to 6 and 8, and R1 (b) of the S06 plan, still flagged for Sourav.
 
+New to-dos from S10, by session:
+
+1. S11 (container, Modal, vLLM, baseline results):
+   - The Triton backend is untested outside the T4. The kernel runs bfloat16 through the same code
+     but only float16 and float32 were run (D11): the first A100 run is the first BF16 CUDA run, so
+     run `make kaggle-cuda`'s selection on Modal (or in the container) in bfloat16 before the
+     benchmark trusts it, and pass `NANOSERVE_ATTENTION_BACKEND=triton` where the benchmark means
+     the kernel (the stamp's `engine.attention_backend` says which backend ran).
+   - A Modal or Docker image needs the same torch story as Kaggle (risk 1): `uv.lock` resolves a
+     `+cpu` torch on Linux, so the image installs the CUDA build explicitly, and the `triton`
+     extra, and sets `TRITON_DEFAULT_FP_FUSION=1` (Ruling K2) and `NANOSERVE_REQUIRE_CUDA=1` for
+     its CUDA test run. `scripts/kaggle_run.py`'s `run.py` shows the sequence that worked
+     (`uv export --frozen --extra dev --extra triton --no-hashes --no-emit-project`, the torch line
+     removed, `--no-sources --no-deps -e .`, then the pinned torch).
+   - Set `NANOSERVE_GIT_COMMIT` in the image, as in S09's to-do.
+   - Do not run the benchmark on Kaggle: the bench marker is S13's and T4 numbers are never the
+     headline.
+2. S13 (profile, tensorized batch prep): the Kaggle marker for the benchmark (`bench`, refused
+   today) arrives with each v0.2 PR's T4 before and after. The kernel's per-step costs are not
+   timed anywhere (S10 measured correctness, not speed); the register figures and the lack of
+   spills at block size 16 are in the S10 evidence. Risk 40 is a kernel question for S14.
+3. S14 (fast attention backends): `paged_attention_triton` falls back to the reference for any step
+   with a prefill row, so a prefill kernel is S14's; the dispatch method `PagedCausalLM._attention`
+   and `_check_attention_backend` are the places a third backend name is added (the config's
+   `_ATTENTION_BACKENDS` tuple holds `("reference", "triton")`).
+4. S15 (CUDA graphs): the runner builds `block_tables` and `seq_lens` as fresh int32 tensors every
+   step (one host-to-device copy each); a captured graph needs persistent buffers.
+5. Cleanup, any session that touches these files: risks 36 to 44 above; the plan's Outcome note
+   lists what changed from the plan.
+
+Earlier to-dos that S10 resolved:
+
+- Risk 1 (GPU hosts got a CPU torch and cuda tests skipped silently): resolved for Kaggle. The
+  kernel installs the lock's packages and then `torch==2.15.0` from the cu132 index, checks the
+  build, and runs with `NANOSERVE_REQUIRE_CUDA=1`. It stays open for S11's Modal and container
+  images (to-do 1 above), which must do the same.
+- Risk 4 (issue-body polish): narrowed. The plan covers `scripts/kaggle_run.py` (Task 1), and
+  Sourav asked for issue #16 to be edited when PR #59 opened ("open PR 1 now and edit the issue");
+  this close-out did not re-read the issue body. The other items (#20, #25, #17 and #18, #26) are
+  unchanged and not re-checked.
+- Risk 14 (the sampler and scheduler ran on CPU and MPS only): narrowed. The sampler tests' `device`
+  fixture has a `cuda` parameter and the tolerance tables have measured `cuda` keys (S10 evidence);
+  the engine and scheduler ran on the T4 through the engine tests (125 launches and one mixed step
+  per tiny model). Multi-GPU use stays out of scope (risk 11).
+- S02 to-do 6 (pass `dtype=torch.float16`, add the `cuda` twin of `test_import_without_triton`):
+  done (`tests/test_imports.py`; the twin checks `torch.cuda.is_initialized()` and that `triton` is
+  not in `sys.modules`).
+- S04 to-do 3 and S05 to-do 3 (`attention_backend="triton"` and `paged_attention_triton`'s window
+  rule): done (Interfaces, S10).
+- S04 to-do 8 ("S10 measures the T4 (FP16)"): done, `HF_FP16_TOL` (S10 evidence).
+- S06 to-do 8 (a `cuda` sampler parameter and measured tolerances): done.
+- S07 to-do 3 (the T4 goldens, `ModelRunner` passing `block_tables` and `seq_lens`, the CUDA branch
+  of `_free_kv_bytes`): the goldens and the runner change are done; the `cuda` engine tests record
+  `measure_cuda_free_kv_bytes` and `measure_cuda_pool_blocks` on the T4 (the values are in the
+  `cuda` run's `junit.xml`, not copied here).
+- S08 to-do 3 (the CUDA smoke): done, `make kaggle-smoke` ran the tiny smoke on CUDA with the Triton
+  backend (exit 0). The smoke on a real model on CUDA stays for S11.
+- Still open: S08 to-do 1 (risk 17, the flaky `test_runner_matches_paged_runner_and_hf`; S10 changed
+  `tests/test_model_runner.py` and did not need to touch the bound).
+
 ## Next session
 
-S10: the CUDA path, the Triton decode kernel and the Kaggle runner (design section 7 row #15, so
-issue #16 "[S10] Triton decode kernel", label `perf`, milestone v0.1-baseline; checked with `gh
-issue view 16` for this close-out: its body cites design section 7 row #15 and roadmap session S10).
-The roadmap row (`docs/superpowers/plans/2026-12-04-nanoserve-roadmap.md`, S10) lists one issue, so
-expect one feature PR (`Closes #16`, branch `feat/16-<slug>`) and then a close-out PR (`Refs #16`);
-the S10 plan decides the split, as S02, S03, S06, S08 and S09 did when they shipped two. The row's
-files are `nanoserve/attention/triton_paged.py`, `scripts/kaggle_run.py` and
-`tests/test_triton_paged.py`. Issue #16's acceptance criteria: the kernel is vectorized over block
-tokens (not a per-token scalar loop, with the GQA bug fixed in it); parity with the reference path
-on a Kaggle T4 in FP16 (`tests/test_triton_paged.py`); the CUDA suite is green on the T4. The
-roadmap's gate adds that the Kaggle log goes in the PR. Compute: Kaggle (the free T4, driven through
-the Kaggle API, `scripts/kaggle_run.py --branch <name> --marker <cuda|bench> [--gpu t4]` writing
-`artifacts/kaggle/<branch>.log`); the Mac for everything that does not need CUDA. Ask Sourav before
-anything that costs money or runs long (the compute policy in memory: the Mac MPS first, then the
-Kaggle T4, then Modal under a $5 run approval; S10 needs no Modal).
+S11: the container, the Modal runner and the A100 baseline (roadmap row S11, design section 7 rows
+#13 (Modal benchmark runner), #14 (container) and #17 (baseline results)). By the rule "row N is
+issue N+1" in "Design row to GitHub issue" that is issues #14, #15 and #18 (derived; check with
+`gh issue view` before the plan, as earlier sessions did). The roadmap row's files are
+`Dockerfile`, `docker-compose.yml`, `bench/modal_app.py` and `docs/RESULTS.md`, and the design adds
+`bench/run_vllm.py`, the fixed-length workload and the plot (S09 to-do 3). Its gates: a pinned vLLM
+version (not `latest`); one Modal run for both engines on the same A100-40GB (a go-ahead from
+Sourav first, under 5 dollars expected); `docs/RESULTS.md` and the README tables regenerated from
+the JSON, byte-identical when re-run. Compute: Modal under the profile `sanitdhar`
+(`MODAL_PROFILE=sanitdhar`, design section 12), with a workspace spend limit set before the first
+run (design section 3; the amount is Sourav's call) and his $5 run approval asked first (the
+compute policy in memory). "No Modal in S10" ends here. The roadmap lists three issues, so expect
+more than one PR; the S11 plan decides the split, as S02, S03, S06, S08, S09 and S10 did.
 
-First read this file, the S10 row of the roadmap, design section 7 row #15 and sections 10 and 12,
-issue #16, `FACTS.md` section 0 (no number that was not measured), the S10 to-dos below, risks 1, 4,
-14 and 17, `nanoserve/attention/paged_attention.py` (the reference the kernel must match: the GQA
-group size, the `sliding_window` rule, the slot layout), `nanoserve/model/base.py`
-(`_check_attention_backend`, `forward`'s `block_tables` and `seq_lens`),
-`nanoserve/engine/model_runner.py` (what the runner passes to the model),
-`nanoserve/engine/llm_engine.py` (`_free_kv_bytes`), the S09 interfaces in this file (the stamp is
-taken on the server; `engine_info` stamps the attention backend), and
-`tests/test_paged_attention.py` with `tests/paged_helpers.py` (the dense oracle and the window
-boundary tests to reuse). Then write the S10 plan with `superpowers:writing-plans`.
+First read this file, the S11 row of the roadmap, design section 7 rows #13, #14 and #17 and
+sections 3, 6 and 12, `FACTS.md` section 0 (no number that was not measured), the to-dos for S11
+below (S09 to-do 3 and S10 to-do 1), risks 1, 2, 8, 29 and 38, `bench/` (the harness the Modal
+runner drives: `bench.harness`, `bench.sweep`, `bench.report`), `scripts/kaggle_run.py`'s generated
+`run.py` (the install sequence that worked on a CUDA host), and the S09 and S10 interfaces in this
+file. Then write the S11 plan with `superpowers:writing-plans`.
 
-Starting facts from S09 (all verified in the merged code or the evidence above):
+Starting facts from S10 (verified in the merged code or the evidence above):
 
-- The Mac row exists: Qwen3-0.6B on the Apple M6 GPU (MPS), bfloat16, the reference attention
-  backend, 35.183 output tok/s at 0.2 req/s with p95 TTFT 253.732 ms (ShareGPT, seed 0, 100 requests
-  per point; `bench/results/nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json`). The inf point
-  failed (57 of 100 requests timed out at 600 s). Per-token time grows steeply with the batch (risk
-  27); profiling that is S13's, and the CUDA numbers come from the same harness in S11.
-- `make bench` and `make bench-tiny` run the harness; `bench-tiny` needs no network or weights and
-  is the quick check that a change did not break the pipeline (about 5 s in the ledger). The server
-  and the client of `bench.run_ours --serve` run on one host.
-- `/health` returns `kv`, `engine` (with `attention_backend`, `device`, `dtype`, `num_kv_blocks`,
-  `kv_budget_bytes`) and `env` (with `git_commit` and `git_dirty`); the stamp is taken once on the
-  server, so on CUDA the context opens there. `NANOSERVE_GIT_COMMIT` supplies the commit where there
-  is no `.git`.
-- The reference attention gathers and masks every context at every step (S05 to-do 5), and
-  `ModelRunner` passes no `block_tables` and no `seq_lens` to `model.forward`; S10 adds them (S04
-  to-do 3, S07 to-do 3).
-- The fast gate takes about 150 s on the Mac (`make check`, ledger) and the CI `test` job took 3 min
-  30 s to 3 min 41 s at S09 (risks 24 and 30); run a single file while developing.
+- `attention_backend="triton"` works on a CUDA host with Triton: set `NANOSERVE_ATTENTION_BACKEND=
+  triton` (and `NANOSERVE_DEVICE=cuda`); the server's `/health` stamps the backend in `engine`. Only
+  float16 and float32 were run on the T4; bfloat16 through the kernel was not (D11), and
+  `default_dtype("cuda")` is bfloat16 on hardware with native support, so the A100 run is the first
+  bfloat16 CUDA run.
+- The T4 golden ids (`tests/golden/*.cuda.float16.json`) gate the reference path on CUDA. The Triton
+  backend's ids matched them in full on the T4 (5 of 5 Qwen3 cases, 6 of 6 Gemma 3 cases); that is
+  reported, not asserted.
+- The kernel is correct and unmeasured for speed: S10 measured parity, register use and spills
+  (S10 evidence), no timings. A `bench` run on Kaggle is refused (S13's); the T4 is for tests.
+- From S09, still true: the Mac row exists (Qwen3-0.6B on the Apple M6 GPU, bfloat16, the reference
+  backend; `bench/results/nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json`), `make bench`
+  and `make bench-tiny` run the harness (`bench-tiny` needs no network or weights), and `/health`
+  returns `kv`, `engine` (with `attention_backend`, `device`, `dtype`, `num_kv_blocks`,
+  `kv_budget_bytes`) and `env` (with `git_commit` and `git_dirty`), stamped once on the server, so on
+  CUDA the context opens there.
+- Kaggle runs can queue for hours, and every run is of a committed and pushed branch (`make
+  kaggle-cuda BRANCH=...`). The CUDA suite on the T4: 286 passed and 2 skipped, `cuda-parity` 10
+  passed, `smoke` exit 0.
 
-To-dos for S10 from the earlier sessions:
-
-- S02 to-do 6: pass `dtype=torch.float16` explicitly on the T4; add a `@pytest.mark.cuda` twin of
-  `test_import_without_triton` asserting `torch.cuda.is_initialized()` stays False after importing
-  `nanoserve`.
-- S04 to-do 3: `attention_backend="triton"` raises `NotImplementedError` naming S10 from
-  `_check_attention_backend` in `nanoserve/model/base.py`; relax it in that one place. S05 to-do 3:
-  `paged_attention_triton` must accept `sliding_window` with the same rule (`p - window < c <= p`,
-  keyword-only, `None` for full causal) and Gemma's `query_pre_attn_scalar` scale as `scale`.
-- S06 to-do 8: add a `cuda` parameter to the sampler tests' `device` fixture and a measured `cuda`
-  key in the tolerance tables (S04 plan rule R11); check the FP16 logits path and a CUDA generator.
-- S07 to-do 3: the CUDA branch of `_free_kv_bytes` (`torch.cuda.mem_get_info()[0]`) is tested only
-  with a monkeypatch; check it on the T4, with the engine and sampler on CUDA. `hf_greedy_ids` and
-  the gates run on CPU FP32 only; the golden files cover CPU FP32 and MPS BF16, and the T4 is FP16,
-  so it needs its own recording or its own rule (nothing decides it yet).
-- S08 to-do 1: the flaky `test_runner_matches_paged_runner_and_hf` (risk 17). S10 changes the runner
-  and so probably touches `tests/test_model_runner.py`: if the flake showed again, replace the exact
-  `torch.equal` on CPU with a bound measured on the CI platform (S04 plan rule R11); do not loosen
-  it by guess.
-- S08 to-do 3: the CUDA smoke (`scripts/smoke.sh` is device-agnostic; on a host without `uv` run
-  `PYTHON=python bash scripts/smoke.sh`; `HOST=0.0.0.0` if the client is on another machine).
-- Risk 1: Kaggle and Modal would receive CPU-only torch from the lock, and `cuda` tests would skip
-  silently; add a GPU extra or install the host's CUDA torch, install the `dev` extra to get pytest,
-  and consider an environment flag that turns a cuda skip into a failure. Risk 4: the S10
-  `scripts/kaggle_run.py` has no issue line (add it to the plan).
-- Risk 14: the sampler and scheduler ran on CPU and MPS only. Kaggle numbers are never the headline
-  (design section 3).
+To-dos for S11 from the earlier sessions: S09 to-do 3 (the vLLM runner, the fixed-length workload,
+the plot, `docs/RESULTS.md`, checkpointing, the timeout, `NANOSERVE_GIT_COMMIT` in the image,
+`HOST=0.0.0.0` in the container), S10 to-do 1 (BF16 on the A100, the CUDA torch in the image, the
+fusion flag), risk 2 (vLLM is not in the lock: its own Modal image or an extra with its own CUDA
+torch), risk 8 (the repository description when a measured A100 result exists), S02 to-do 7
+(compare the Modal device name with `PINNED_BANDWIDTH_GBPS`), and risk 38 (`REPO_URL`).
 
 Standing rules for the session:
 
-- Reviewers and rechecks run on Opus at high effort, not extra-high (Sourav's instruction since S04,
-  held through S09; it overrides the roadmap and `~/.claude/CLAUDE.md`). Implementers run on Sonnet
-  at high effort. Reading (PR comments, CI logs, and the like) runs on Sonnet at high effort.
+- No Opus subagent or review without asking Sourav first (his instruction of 2026-12-12, "donot use
+  opus anywhere wihtout asking me going forward"; it overrides the roadmap and `~/.claude/CLAUDE.md`
+  and replaces the S04 to S09 rule of Opus at high effort for reviews). Reviews, implementers and
+  readers run on Sonnet at high effort.
 - Every pytest command spells out `not parity` (a command-line `-m` replaces the default). The
   real-model gates are run by name: `make test-parity`, `make test-golden` and `make test-server`
   after the checkpoints are downloaded.
 - Each PR updates `docs/progress.yml` first, then runs `uv run python scripts/readme_sync.py`, then
   commits (a stale README fails the `readme` check).
-- Ask Sourav before every merge; an earlier approval never carries over to a later PR (S09: he
-  approved #56's merge with "yes approved"; this PR's merge was still to be asked when this file was
-  written). Ask before installing anything or running anything that costs money or runs long (S09's
-  download, pilot and real run were each asked first).
+- Ask Sourav before every merge; an earlier approval never carries over to a later PR (S10: he
+  approved #59's merge with "ok"; the merge of the S10 close-out PR was still to be asked when this
+  file was written). Ask before installing anything or running anything that costs money or runs
+  long (S09's download, pilot and real run were each asked first; S10's Kaggle budget was approved
+  with the plan, and he is asked again before the 25th run).
 - `tests/conftest.py` stays self-contained (`tests/test_conftest_markers.py` copies it into a
   `pytester` run); shared test helpers go in their own module, as `tests/engine_helpers.py`,
   `tests/server_helpers.py`, `tests/golden_helpers.py` and `tests/bench_helpers.py` do, and no test
@@ -4081,21 +4603,34 @@ Standing rules for the session:
 - A measured run is made from a clean checkout of `main` (the results JSON records `git_commit` and
   `git_dirty`), under `caffeinate` on the Mac, after Sourav approved its duration. Nothing from a
   dirty tree is committed as a result.
+- Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (the model that
+  wrote them; S10's first 12 commits carry the older `Claude` trailer); PR bodies end with the
+  "Generated with Claude Code" line.
 - Do not pull later work forward; branches are `feat/<issue#>-<slug>` from `main`, never stacked,
   squash-merged, with `Closes #<issue>` (close-out PRs say `Refs`).
-- The subagent-driven protocol, as S09 ran it (the ledger is
-  `.superpowers/sdd/<date>-<slug>/progress.md`, with a brief and a report per task, not committed):
-  a plan reviewed by Opus before any code; a pre-flight scan of task pairs that share a file or an
-  interface (two writers never share the index); per task, RED first and mutants (each applied
-  alone, seen failing, reverted), then an Opus task review, then fix rounds (the ledger counts them
-  out of 5) with a clean re-review; deferred minors collected in a cleanup list and fixed by one
-  cleanup pass; every ruling written in the ledger as a `Ruling:` line with what it costs if wrong;
-  PR gates run as a measurement-only report; one whole-branch Opus review posted on the PR as
-  "Automated review (Claude Opus)", one fix wave, and a scoped re-review. Hang-prone code gets a
-  hard timeout on every wait. After mutant runs, and after any interrupted run, check for leftover
-  processes (`pgrep -fl pytest`, `pgrep -fl nanoserve.server`): S08 found a pytest that a mutant had
-  hung for 2 h 43 min, and S09 found a server orphaned by a double signal (risk 31).
+- The subagent-driven protocol, as S09 and S10 ran it (the ledger is
+  `.superpowers/sdd/<date>-<slug>/progress.md`, with a brief and a report per task, not committed;
+  S10's is `.superpowers/sdd/2026-12-07-s10-triton-kaggle/`): a plan reviewed before any code (Opus
+  in S09; Sonnet after Sourav's 2026-12-12 instruction); a pre-flight scan of task pairs that share
+  a file or an interface (two writers never share the index); per task, RED first and mutants (each
+  applied alone, seen failing, reverted), then a task review, then fix rounds (the ledger counts
+  them out of 5) with a clean re-review; deferred minors collected in a cleanup list and fixed by
+  one cleanup pass; every ruling written in the ledger as a `Ruling:` line with what it costs if
+  wrong; PR gates run as a measurement-only report; one whole-branch review posted on the PR (S09
+  titled it "Automated review (Claude Opus)"), one fix wave, and a scoped re-review. Hang-prone code
+  gets a hard timeout on every wait. After mutant runs, and after any interrupted run, check for
+  leftover processes (`pgrep -fl pytest`, `pgrep -fl nanoserve.server`): S08 found a pytest that a
+  mutant had hung for 2 h 43 min, and S09 found a server orphaned by a double signal (risk 31).
 - The model objects call `paged_attention_reference(query, key, value, kv_cache, layer, meta, scale,
   sliding_window=...)` with `key` and `value` shaped `(tokens, num_kv_heads, head_dim)`. Gemma
   passes `config.sliding_window` on its sliding layers and `None` on the full ones; Qwen3 never
   passes it.
+- Kaggle runs (S10): push the branch first (the kernel runs the commit `origin` holds), run `make
+  kaggle-<marker> BRANCH=<branch>` under `caffeinate -i` on the Mac, read numbers only from a
+  `run.log` whose nonce and commit the runner accepted, and delete a stuck queued kernel with
+  `kaggle kernels delete -y` (the CLI 2.2.5 has no cancel). A run that Sourav has not approved is
+  not started; the Gemma dataset stays private (the Gemma license applies to it). After a mutant
+  run, delete its throwaway branch on `origin` (`mut/16-gqa`, `mut/16-window` and
+  `mut/16-window-2` are still to delete as of the S10 close-out; the controller does it).
+- A CUDA run that skips is a failed run: `NANOSERVE_REQUIRE_CUDA=1` is set on every Kaggle run and
+  belongs in any other CUDA test run.
