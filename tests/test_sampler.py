@@ -46,11 +46,6 @@ INT64_MAX = 2**63 - 1
 # draws are deterministic there, so the test sees the measured value again). Each test also
 # asserts that its wrong variant lies at least SEPARATION tolerances from the right answer.
 SEPARATION = 4
-# A "cuda" entry that is float("inf") (CUDA_PENDING) bounds nothing: the test records the measured
-# deviation (a junit property "measure_sampler_<name>", D9) and a later commit sets the value by
-# the rule above. The separation checks need a finite tolerance, so they run for the cuda case
-# once it is set.
-CUDA_PENDING = float("inf")
 
 
 def record_deviation(record_property, name, deviations):
@@ -62,10 +57,8 @@ def record_deviation(record_property, name, deviations):
 
 
 def assert_separated(wrong, expected, tolerance):
-    """The wrong variant lies at least SEPARATION tolerances from the right answer (skipped
-    while a measurement commit holds an infinite tolerance)."""
-    if math.isinf(tolerance):
-        return
+    """The wrong variant lies at least SEPARATION tolerances from the right answer. Every table
+    is finite: tests/test_tolerance_tables.py rejects an infinite entry."""
     assert deviation(wrong, expected) > SEPARATION * tolerance
 
 

@@ -21,7 +21,7 @@ TABLES = {
 
 
 def is_infinity(node: ast.AST) -> bool:
-    """``float("inf")``, ``math.inf``, a name that stands for them (``CUDA_PENDING``)."""
+    """``float("inf")``, ``math.inf``, or a bare ``inf``."""
     if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "float":
         return any(
             isinstance(a, ast.Constant) and str(a.value).lower() in ("inf", "+inf")
@@ -29,7 +29,7 @@ def is_infinity(node: ast.AST) -> bool:
         )
     if isinstance(node, ast.Attribute):
         return node.attr == "inf"
-    return isinstance(node, ast.Name) and node.id in {"CUDA_PENDING", "inf"}
+    return isinstance(node, ast.Name) and node.id == "inf"
 
 
 def table_values(path: pathlib.Path, name: str) -> ast.AST:

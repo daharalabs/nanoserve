@@ -182,10 +182,24 @@ def test_rejects_bad_seq_lens(case):
     assert_pool_unchanged(batch, snapshot)
 
 
-@pytest.mark.parametrize("case", MALFORMED, ids=list(MALFORMED))
-def test_validation_matches_reference(case):
+# A mixed batch goes to the reference after validation; a decode-only batch reaches the table
+# checks, so only it shows that `_validate` runs first (before block_tables and seq_lens, which
+# these calls leave out).
+BASE_BATCHES = {"mixed": [(5, 1), (0, 4)], "decode-only": [(5, 1), (3, 1)]}
+# This case cuts a 4-token query's context short, which a one-token query survives.
+NOT_ON_DECODE_ONLY = {"query-len-exceeds-context"}
+VALIDATION_CASES = [
+    pytest.param(case, base, id=f"{case}-{base}")
+    for case in MALFORMED
+    for base in BASE_BATCHES
+    if not (base == "decode-only" and case in NOT_ON_DECODE_ONLY)
+]
+
+
+@pytest.mark.parametrize(("case", "base"), VALIDATION_CASES)
+def test_validation_matches_reference(case, base):
     build_kwargs, _ = MALFORMED[case]
-    batch = build_batch([(5, 1), (0, 4)], hq=4, hkv=2, d=8, dtype=torch.float32, device="cpu")
+    batch = build_batch(BASE_BATCHES[base], hq=4, hkv=2, d=8, dtype=torch.float32, device="cpu")
     snapshot = pool_snapshot(batch)
     call = {
         "query": batch.query,

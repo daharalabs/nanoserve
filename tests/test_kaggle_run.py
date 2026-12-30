@@ -5,6 +5,7 @@
 
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from scripts import kaggle_run
+from scripts.record_golden import dtype_name
+from tests.golden_helpers import T4_DTYPE
 
 ROOT = Path(__file__).resolve().parents[1]
 BRANCH = "feat/16-triton-decode"
@@ -116,6 +119,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("KAGGLE_USERNAME", "u")
     monkeypatch.setenv("KAGGLE_CLI", "kaggle-fake")
+    monkeypatch.setattr(kaggle_run.shutil, "which", lambda name: name)  # the binary exists
     monkeypatch.delenv("KAGGLE_API_TOKEN", raising=False)
     clock = Clock()
     monkeypatch.setattr(kaggle_run, "clock", clock.clock)
@@ -209,6 +213,16 @@ def test_missing_cli(env, monkeypatch, capsys):
     assert fake.calls == []
 
 
+def test_kaggle_cli_override_that_does_not_exist_is_10_not_a_traceback(env, monkeypatch, capsys):
+    monkeypatch.setenv("KAGGLE_CLI", "/opt/missing/kaggle")
+    monkeypatch.setattr(kaggle_run.shutil, "which", lambda name: None)
+    fake = FakeKaggle()
+    assert go(monkeypatch, fake) == 10
+    err = capsys.readouterr().err
+    assert "/opt/missing/kaggle" in err
+    assert fake.calls == []
+
+
 def test_kaggle_cli_override(env, monkeypatch):
     monkeypatch.setenv("KAGGLE_CLI", "/opt/custom/kaggle")
     fake = FakeKaggle()
@@ -231,6 +245,18 @@ def test_missing_user(env, monkeypatch):
     fake = FakeKaggle()
     assert go(monkeypatch, fake) == 10
     assert fake.calls == []
+
+
+def test_malformed_user_is_named_as_malformed(env, monkeypatch, capsys):
+    fake = FakeKaggle()
+    assert go(monkeypatch, fake, "--user", "not a user") == 10
+    err = capsys.readouterr().err
+    assert "not a valid Kaggle user name" in err
+    assert "no Kaggle user" not in err
+    assert fake.calls == []
+    monkeypatch.delenv("KAGGLE_USERNAME")
+    assert go(monkeypatch, fake) == 10
+    assert "no Kaggle user" in capsys.readouterr().err
 
 
 def test_user_flag_beats_environment(env, monkeypatch):
@@ -468,6 +494,16 @@ def test_record_golden_marker_writes_to_working():
         assert "/tmp/venv/bin/python" in command
 
 
+def test_record_golden_dtype_is_the_t4_dtype_of_each_model():
+    # one source of truth: the tests' T4_DTYPE; the recording command must name the same dtype
+    main = load_script(script_of("record-golden"))["MAIN"]
+    recorded = {
+        re.search(r"--model (\S+)", command).group(1): re.search(r"--dtype (\S+)", command).group(1)
+        for command in main
+    }
+    assert recorded == {model: dtype_name(dtype) for model, dtype in T4_DTYPE.items()}
+
+
 def test_smoke_marker_command():
     ns = load_script(script_of("smoke"))
     (command,) = ns["MAIN"]
@@ -664,6 +700,7 @@ def test_the_exit_code_table_documents_16():
     assert kaggle_run.GEMMA_UNAVAILABLE_EXIT == 16
     taken = {int(m) for m in re.findall(r"^- (\d+)(?: to \d+)?:", doc, re.MULTILINE)}
     assert {10, 11, 12, 13, 14, 15} <= taken
+    assert "manifest" in doc.split("- 6:")[1].split("\n- ")[0]
 
 
 # --- the local flow ---------------------------------------------------------------------------
@@ -700,6 +737,19 @@ def test_poll_until_complete_then_fetch_log(env, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("code", [0, 1, 2, 5])
 def test_pytest_codes_pass_through(env, monkeypatch, code):
+    assert go(monkeypatch, FakeKaggle(exit_code=code)) == code
+
+
+@pytest.mark.parametrize("code", [8, 10, 12, 15, 127, 137])
+def test_a_kernel_code_outside_the_table_cannot_pose_as_a_local_code(
+    env, monkeypatch, capsys, code
+):
+    assert go(monkeypatch, FakeKaggle(exit_code=code)) == 1
+    assert f"exit code {code}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("code", [6, 7, 16])
+def test_the_kernels_own_codes_pass_through(env, monkeypatch, code):
     assert go(monkeypatch, FakeKaggle(exit_code=code)) == code
 
 
@@ -749,6 +799,16 @@ def test_stale_log_rejected(env, monkeypatch, capsys):
     assert "not from this push" in capsys.readouterr().err
 
 
+def test_an_older_runs_files_are_not_shown_under_a_new_run(env, monkeypatch, capsys, tmp_path):
+    out = tmp_path / "artifacts" / "kaggle" / SLUG
+    out.mkdir(parents=True)
+    (out / "junit.xml").write_text(junit_text("stale-value"))
+    (out / "old.txt").write_text("from an earlier run")
+    assert go(monkeypatch, FakeKaggle()) == 0  # this run's output has no junit.xml
+    assert "stale-value" not in capsys.readouterr().out
+    assert not (out / "old.txt").exists()
+
+
 def test_error_status_fails(env, monkeypatch, capsys, tmp_path):
     fake = FakeKaggle(statuses=("running", "error"))
     assert go(monkeypatch, fake) == 13
@@ -795,6 +855,15 @@ def test_check_run_log_directly():
     assert kaggle_run.check_run_log(text, "n1", SHA) == 0
 
 
+def test_the_exit_line_must_be_the_last_non_empty_line():
+    text = log_text("n1", code=3)
+    assert kaggle_run.check_run_log(text + "\n\n", "n1", SHA) == 3
+    with pytest.raises(kaggle_run.RunLogError) as info:
+        kaggle_run.check_run_log(text + "written after the exit line\n", "n1", SHA)
+    assert info.value.code == 15
+    assert "last" in str(info.value)
+
+
 def test_no_env_value_printed(env, monkeypatch, capsys):
     monkeypatch.setenv("KAGGLE_API_TOKEN", "sekret-value")
     fake = FakeKaggle(push_code=1, push_stderr="401 for token sekret-value")
@@ -802,7 +871,7 @@ def test_no_env_value_printed(env, monkeypatch, capsys):
     assert go(monkeypatch, FakeKaggle(junit=junit_text("1"))) == 0
     out, err = capsys.readouterr()
     assert "sekret-value" not in out + err
-    assert "KAGGLE_USERNAME" not in out + err or "set KAGGLE_USERNAME" in out + err
+    assert "KAGGLE_USERNAME" not in out + err
 
 
 def test_dry_run_pushes_nothing(env, monkeypatch, capsys):
@@ -838,10 +907,13 @@ def test_measure_properties_found_in_real_xunit1_output(tmp_path):
         "    record_property('other', 'x')\n"
     )
     junit = tmp_path / "junit.xml"
+    inner_env = {
+        k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+    }
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=",
          "-o", "junit_family=xunit1", f"--junitxml={junit}", str(test_file)],
-        cwd=tmp_path, capture_output=True, text=True, check=False,
+        cwd=tmp_path, capture_output=True, text=True, check=False, timeout=120, env=inner_env,
     )  # fmt: skip
     assert proc.returncode == 0, proc.stdout
     assert "incompatible with junit_family" not in proc.stdout

@@ -300,9 +300,13 @@ def cuda_env() -> dict[str, str]:
     }
 
 
+def on_macos() -> bool:
+    return sys.platform == "darwin"
+
+
 def machine_note() -> str:
     chip = platform.processor() or platform.machine()
-    if sys.platform == "darwin":
+    if on_macos():
         try:
             chip = subprocess.run(
                 ["sysctl", "-n", "machdep.cpu.brand_string"],

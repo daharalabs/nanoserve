@@ -14,7 +14,8 @@ runs one marker. It writes only ``run.log``, ``junit.xml``, ``exit_code`` and, f
 Exit codes:
 
 - 0 to 5: the code of pytest or the smoke, passed through.
-- 6: a setup step in the kernel failed (clone, install, the CUDA-build assertion, a download).
+- 6: a setup step in the kernel failed (clone, install, the CUDA-build assertion, a download, or
+  a Gemma file whose sha256 differs from the manifest, ``GEMMA_MANIFEST``).
 - 7: a step in the kernel used up its time budget.
 - 10: bad arguments, or the Kaggle CLI or the user name is missing.
 - 11: the push failed.
@@ -25,6 +26,9 @@ Exit codes:
 - 16: the kernel could not find the Gemma dataset under ``/kaggle/input`` (not attached, or
   mounted somewhere unexpected; the log lists the directories that hold a ``model.safetensors``).
   The kernel reports it, and this script passes it through like a pytest code.
+
+Any other code in the kernel's exit line (a shell's 127 or 137, a code of the smoke script) would
+collide with the local codes 10 to 15, so this script says what the kernel returned and exits 1.
 
 Credentials come from the environment (``KAGGLE_API_TOKEN``); the script never prints an
 environment value. Every subprocess on this machine goes through ``run``, which the tests replace.
@@ -94,8 +98,12 @@ GEMMA_MANIFEST: dict[str, str] = {
 }
 GEMMA_LOCAL_NAME = "google__gemma-3-1b-it"
 
+# The codes of the kernel's exit line that this script passes through: pytest's and the smoke's
+# 0 to 5, 6 and 7 of run.py, and the Gemma dataset's. Others could pose as the local 10 to 15.
+KERNEL_CODES = frozenset({0, 1, 2, 3, 4, 5, 6, 7, GEMMA_UNAVAILABLE_EXIT})
+
 POLL_SECONDS = 30
-TRUST_COMPLETE_SECONDS = 120  # an early "complete" is believed only after this long
+TRUST_FINAL_SECONDS = 120  # an early "complete", "error" or "cancel" is believed only after this
 QUEUE_MARGIN_SECONDS = 30 * 60  # on top of the push timeout, for the Kaggle queue
 RESERVE_SECONDS = 180  # kept in the kernel for writing results
 INSTALL_CAP_SECONDS = 15 * 60
@@ -333,6 +341,8 @@ def pipeline(deadline):
         if code == 124:
             return TIMED_OUT
         return GEMMA_UNAVAILABLE if code == GEMMA_UNAVAILABLE else SETUP_FAILED
+    # The probe runs after the Gemma link, so a failed link leaves no probe output: the link
+    # script prints the directories that hold weights (16) and each file's state (6) itself.
     probe_code = run_phase("probe", [PROBE], PROBE_CAP_S, deadline)
     log("[probe] diagnostic only, exit " + str(probe_code) + " does not change the result")
     code = run_phase("run", MAIN, None, deadline)
@@ -422,15 +432,15 @@ def build_kernel_files(
 # Reading the result.
 # ---------------------------------------------------------------------------------------------
 
-_EXIT_LINE = re.compile(r"^NANOSERVE_KAGGLE_EXIT=(\d+) NONCE=(\S+)\s*$", re.MULTILINE)
+_EXIT_LINE = re.compile(r"NANOSERVE_KAGGLE_EXIT=(\d+) NONCE=(\S+)\s*")
 _STATUS_WORD = re.compile(r"\b(queued|running|complete|error|cancel\w*|fail\w*)\b", re.IGNORECASE)
 
 
 def check_run_log(log: str, nonce: str, commit: str) -> int:
     """Return the kernel's exit code if ``log`` belongs to this push, else raise ``RunLogError``.
 
-    The first line must carry this push's nonce and commit (14 otherwise), and the last exit
-    line must exist (15) and carry the same nonce (14).
+    The first line must carry this push's nonce and commit (14 otherwise), and the last
+    non-empty line must be the exit line (15) and carry the same nonce (14).
     """
     lines = log.splitlines()
     if not lines:
@@ -440,12 +450,15 @@ def check_run_log(log: str, nonce: str, commit: str) -> int:
         raise RunLogError(
             14, "run.log is not from this push: its first line does not carry this nonce and commit"
         )
-    matches = _EXIT_LINE.findall(log)
-    if not matches:
+    last = [line for line in lines if line.strip()][-1]
+    match = _EXIT_LINE.fullmatch(last)
+    if match is None:
         raise RunLogError(
-            15, "run.log has no NANOSERVE_KAGGLE_EXIT line (the kernel did not finish)"
+            15,
+            "the last line of run.log is not the NANOSERVE_KAGGLE_EXIT line "
+            "(the kernel did not finish, or kept writing after it)",
         )
-    code, exit_nonce = matches[-1]
+    code, exit_nonce = match.groups()
     if exit_nonce != nonce:
         raise RunLogError(14, "run.log's exit line carries another nonce")
     return int(code)
@@ -515,6 +528,8 @@ def _remote_commit(branch: str) -> str | None:
 
 
 def _fetch_output(cli: str, kernel_id: str, out_dir: Path) -> bool:
+    # An earlier run's files (a junit.xml with old measure_* values) must not show up as this one's.
+    shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     proc = run([cli, "kernels", "output", kernel_id, "-p", str(out_dir)], 600)
     if proc.returncode != 0:
@@ -536,7 +551,7 @@ def _wait(cli: str, kernel_id: str, timeout_min: int) -> str:
             seen_active = True
         elif status in ("complete", "error", "cancel") and (
             # Right after a push the CLI can still show the previous version's final status.
-            seen_active or clock() - pushed_at >= TRUST_COMPLETE_SECONDS
+            seen_active or clock() - pushed_at >= TRUST_FINAL_SECONDS
         ):
             return status
         if clock() >= deadline:
@@ -571,8 +586,11 @@ def main(argv: list[str] | None = None) -> int:
         _say(f"--timeout-min must be at least {MIN_TIMEOUT_MIN}")
         return 10
     user = args.user or os.environ.get("KAGGLE_USERNAME")
-    if not user or not re.fullmatch(r"[A-Za-z0-9_.-]+", user):
+    if not user:
         _say("no Kaggle user: pass --user or set KAGGLE_USERNAME (it is not a secret)")
+        return 10
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", user):
+        _say(f"{user!r} is not a valid Kaggle user name (letters, digits, '_', '.', '-')")
         return 10
     try:
         slug = kernel_slug(args.branch, args.marker)
@@ -581,9 +599,13 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         _say(str(error))
         return 10
-    cli = os.environ.get("KAGGLE_CLI") or shutil.which("kaggle")
+    wanted = os.environ.get("KAGGLE_CLI") or "kaggle"
+    cli = shutil.which(wanted)  # a bare name is looked up on PATH, a path must be executable
     if cli is None and not args.dry_run:
-        _say("the Kaggle CLI was not found: install it (uv tool install kaggle) or set KAGGLE_CLI")
+        _say(
+            f"the Kaggle CLI {wanted!r} was not found: install it (uv tool install kaggle) "
+            "or set KAGGLE_CLI to its path"
+        )
         return 10
 
     try:
@@ -654,6 +676,9 @@ def main(argv: list[str] | None = None) -> int:
     for name, value in measure_properties(out_dir / "junit.xml"):
         print(f"{name}: {value}")
     print(f"kernel {kernel_id} finished with exit code {code}; log in {log_path}")
+    if code not in KERNEL_CODES:
+        _say(f"the kernel's exit code {code} is outside {sorted(KERNEL_CODES)}: reporting 1")
+        return 1
     return code
 
 

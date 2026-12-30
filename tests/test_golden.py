@@ -65,7 +65,6 @@ PAIRS = [
     pytest.param(GEMMA, "cuda", id="gemma3-cuda", marks=pytest.mark.cuda),
 ]
 PAIR_KEYS = [pair.values for pair in PAIRS]  # (model, device) of every committed golden file
-CUDA_PAIRS = [pair for pair in PAIRS if pair.values[1] == "cuda"]
 TAG = {QWEN: "qwen3", GEMMA: "gemma3"}
 SCHEMA_KEYS = {
     "model",
@@ -415,7 +414,7 @@ def test_record_golden_dtype_flag(monkeypatch, tmp_path):
 
 
 def test_recorder_names_the_gpu_and_empties_the_cuda_cache(monkeypatch):
-    monkeypatch.setattr(record_golden.sys, "platform", "linux")
+    monkeypatch.setattr(record_golden, "on_macos", lambda: False)
     monkeypatch.setattr(record_golden, "gpu_name", lambda: "Tesla T4")
     assert "Tesla T4" in record_golden.machine_note()
     monkeypatch.setattr(record_golden, "gpu_name", lambda: None)

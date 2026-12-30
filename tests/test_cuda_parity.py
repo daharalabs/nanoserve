@@ -19,6 +19,9 @@ Each tolerance is the smallest one-digit number at least 10 times the maximum me
 (S04 R11); the measurement and the platform are in the comment next to the table.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 from transformers import AutoModelForCausalLM
 
@@ -58,19 +61,31 @@ HF_FP16_TOL = {QWEN: 0.4, GEMMA: 0.4}
 # 17 steps (the prefill and 16 teacher-forced decode steps) was 0.0546875 for Qwen3-0.6B (a
 # 611-token prompt) and 0.078125 for Gemma 3 1B (595 tokens); the prefill difference was 0.0 for
 # both (the prefill runs the reference on both sides), there were 0 argmax flips, and the
-# smallest top-two gap of the reference was 3.265625 and 6.15625. The tolerance is the smallest
-# one-digit number at least 10 times the larger maximum (S04 R11), one value for both models and
-# below every measured gap, so an argmax flip at any step with a gap above it fails the test.
-TEACHER_TOL = {QWEN: 0.8, GEMMA: 0.8}
+# smallest top-two gap of the reference was 3.265625 and 6.15625. Each tolerance is the smallest
+# one-digit number at least 10 times that model's own maximum (S04 R11): 10 * 0.0546875 = 0.547
+# gives 0.6 for Qwen3 and 10 * 0.078125 = 0.781 gives 0.8 for Gemma 3. Both are below the
+# model's smallest measured gap, so an argmax flip at any step with a gap above it fails.
+TEACHER_TOL = {QWEN: 0.6, GEMMA: 0.8}
+
+
+def assert_one_leading_bos(model: str, ids: list[int]) -> None:
+    """Gemma's prompt starts with exactly one BOS (the one its config names), not none or two."""
+    if model != GEMMA:
+        return
+    bos = json.loads(Path(checkpoint(model), "config.json").read_text())["bos_token_id"]
+    assert ids[0] == bos and ids[1] != bos, ids[:3]
 
 
 def first_token_ids(model: str) -> list[int]:
-    return Tokenizer(checkpoint(model)).encode(numbered_notes(FIRST_TOKEN_NOTES))
+    ids = Tokenizer(checkpoint(model)).encode(numbered_notes(FIRST_TOKEN_NOTES))
+    assert_one_leading_bos(model, ids)
+    return ids
 
 
 def teacher_prompt(model: str) -> list[int]:
     """The ~600-token notes prompt of the golden past-window case: past Gemma's window."""
     ids = Tokenizer(checkpoint(model)).encode(numbered_notes(WINDOW_NOTES[GEMMA]))
+    assert_one_leading_bos(model, ids)
     if model == GEMMA:
         assert len(ids) > GEMMA_WINDOW
     return ids

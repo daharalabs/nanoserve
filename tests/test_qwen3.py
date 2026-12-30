@@ -359,7 +359,7 @@ def test_attention_backend_selection(checkpoints):
         make_model(path, "cpu", attention_backend="flash")
 
 
-def test_build_model_rejects_an_unsupported_backend_before_resolving_or_loading(
+def test_build_model_rejects_an_unsupported_backend_before_locating_or_loading(
     checkpoints, monkeypatch
 ):
     calls = []
