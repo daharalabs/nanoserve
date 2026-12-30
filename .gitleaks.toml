@@ -17,3 +17,17 @@ description = "Modal token id (ak-...) or token secret (as-...)"
 regex = '''\b(?:ak|as)-[A-Za-z0-9]{20,}\b'''
 entropy = 3.0
 keywords = ["ak-", "as-"]
+
+# The sha256 manifest GEMMA_MANIFEST in scripts/kaggle_run.py: one `"<file name>": "<64 hex>"` line per
+# file of the public google/gemma-3-1b-it snapshot (digests measured on the Mac snapshot, used to check
+# the files of the private Kaggle dataset). The generic-api-key rule takes these digests for keys; they
+# are not secrets. condition = "AND" makes this allow a finding only when the rule is generic-api-key,
+# the path is that one file AND the whole line has the manifest shape (the default "OR" would allow
+# everything in the file). Any other line in that file, or the same line in any other file, is still scanned.
+[[allowlists]]
+description = "sha256 digests of the public Gemma 3 1B files in the kaggle_run.py manifest"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^scripts/kaggle_run\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*"[A-Za-z0-9_\-]+\.(?:json|model|safetensors)": "[0-9a-f]{64}",?\s*$''']
