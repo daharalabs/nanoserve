@@ -19,9 +19,13 @@ This project is built with AI assistance. Claude writes much of the code and rev
 request; the independent review is posted on each PR as a comment titled "Automated review
 (Claude Opus)". A human approves every merge.
 
-**Status.** Session S01 (the bootstrap) is done: the repository holds the toolchain, CI, the
-specification documents, and this README. The engine itself arrives starting with session S02. The
-sections below describe the goal and the plan, and they fill in as the sessions land.
+**Status.** Sessions S01 to S10 are done. The repository holds the engine (the block allocator,
+the paged KV cache, the Qwen3 and Gemma 3 models, the scheduler, the sampler and the step loop),
+an OpenAI-compatible streaming server, a benchmark harness, a Triton paged-decode kernel for CUDA,
+and a runner that executes the CUDA tests on a free Kaggle T4. The only measured result so far is
+one row on an Apple M6 GPU (Qwen3-0.6B, ShareGPT prompts). There is no A100 number and no vLLM
+result yet; they come with session S11, which is in progress. The sections below describe the goal
+and the plan, and they fill in as the sessions land.
 
 ## Why this exists
 
@@ -87,7 +91,7 @@ flowchart LR
 | S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/sourav-dhar/nanoserve/pull/51), [#52](https://github.com/sourav-dhar/nanoserve/pull/52), [#53](https://github.com/sourav-dhar/nanoserve/pull/53), [#55](https://github.com/sourav-dhar/nanoserve/pull/55) |
 | S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/sourav-dhar/nanoserve/pull/56), [#57](https://github.com/sourav-dhar/nanoserve/pull/57) |
 | S10 | CUDA path, Triton decode kernel, Kaggle runner | ✅ done | [#59](https://github.com/sourav-dhar/nanoserve/pull/59), [#60](https://github.com/sourav-dhar/nanoserve/pull/60) |
-| S11 | Container, Modal runner, A100 baseline | ⏳ todo | — |
+| S11 | Container, Modal runner, A100 baseline | 🚧 in progress | — |
 | S12 | Docs, figures, explainer media, tag v0.1.0 | ⏳ todo | — |
 
 **v0.2-fast**
@@ -123,9 +127,12 @@ flowchart LR
 
 ## Results
 
-Each row comes from a committed run of the harness on its stated hardware; the vLLM row waits for
-S11 (A100). The headline comparison is throughput at equal p95 TTFT against vLLM on the same GPU
-and model.
+Each row comes from a committed run of the harness on its stated hardware. Today the table holds
+one measured row, nanoserve on an Apple M6 GPU; the vLLM row is a placeholder until session S11
+(A100) produces a measurement. The headline comparison is throughput at equal p95 TTFT against
+vLLM on the same GPU and model.
+
+![A terminal runs bench.report on the committed Apple M6 result file and prints the sweep for nanoserve with Qwen3-0.6B: the run settings, the SLO, the machine stamp, and a table of four request rates (0.05, 0.1, 0.2 and inf requests per second) with throughput, TTFT, TPOT, goodput and KV figures per point](docs/media/results-mac.gif)
 
 <!-- BEGIN:results -->
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
@@ -374,9 +381,10 @@ and body limits come in a later session.
 
 ## Reproduce it yourself
 
-The engine, the offline `LLM` front end and the server exist now. The steps below set up the
-development environment and run the test suite, and the Kaggle section runs the CUDA tests on a
-free T4. The Modal and container paths are not built yet; their sections will be added as they are.
+The engine, the offline `LLM` front end, the server and the benchmark harness exist now. The steps
+below set up the development environment and run the test suite, and the Kaggle section runs the
+CUDA tests on a free T4. The Docker and Modal sections arrive with the session S11 pull requests,
+each once its commands have been run.
 
 <details>
 <summary>Mac (Apple Silicon, MPS)</summary>
@@ -390,7 +398,7 @@ make test-mps    # tests that need the Apple GPU (MPS)
 ```
 
 [uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test-mps`
-selects tests marked `mps`; one MPS smoke test exists today, and more arrive with the model code.
+selects tests marked `mps`, the tests that need the Apple GPU.
 
 </details>
 
@@ -484,7 +492,7 @@ sections of this README (`make readme-check` is the CI check).
 
 ## Citations
 
-The mechanisms this project reimplements, and the systems it will be compared with:
+The mechanisms this project reimplements, and the systems it takes as references:
 
 - Kwon et al., *Efficient Memory Management for Large Language Model Serving with
   PagedAttention*, SOSP 2023. [arXiv:2309.06180](https://arxiv.org/abs/2309.06180);
