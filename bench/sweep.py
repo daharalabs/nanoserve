@@ -511,7 +511,16 @@ async def run_sweep(
             slo_tpot_ms=slo_tpot_ms,
         )
         if check_point is not None:
-            check_point(point)
+            try:
+                check_point(point)
+            except ValueError as error:
+                if checkpoint is None or not points:
+                    raise
+                raise ValueError(
+                    f"{error}; the {len(points)} finished point(s) before it are kept in "
+                    f"{checkpoint}: fix the cause and run again with resume (--resume), which "
+                    f"repeats this point and the ones after it"
+                ) from error
         points.append(point)
         if checkpoint is not None:
             write_checkpoint(checkpoint, {**result_with(points), "complete": False})

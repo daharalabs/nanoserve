@@ -322,6 +322,71 @@ def test_resume_that_does_not_match_exits_1_with_the_reason(tmp_path, words, cap
     assert "cannot resume" in capsys.readouterr().err
 
 
+# --- --overwrite reaches the checkpoint, and a failed point names the partial -------------------------
+
+
+def test_overwrite_lets_a_rerun_replace_the_checkpoint_of_a_finished_run(tmp_path, words, capsys):
+    """Partial left, final file gone: refused without ``--overwrite``, runs with it.
+
+    ``--overwrite`` is passed to ``run_sweep`` as ``replace_checkpoint``; without that wiring the
+    second run would be refused for the points the old checkpoint holds.
+    """
+    partial = tmp_path / "ckpt" / "nanoserve__h__label-x__sharegpt.partial.json"
+    final = tmp_path / "out" / "nanoserve__h__label-x__sharegpt.json"
+    with UvicornServer(FakeBench().app) as server:
+        args = ["--base-url", server.url, "--hardware", "H", *cli(tmp_path)]
+        assert run_ours.main(args) == 0
+        assert partial.exists()
+        final.unlink()
+        capsys.readouterr()
+
+        again = FakeBench()
+        with UvicornServer(again.app) as second:
+            args = ["--base-url", second.url, "--hardware", "H", *cli(tmp_path)]
+            assert run_ours.main(args) == 1
+            err = capsys.readouterr().err
+            assert str(partial) in err and "--resume" in err
+            assert again.bodies == [] and not final.exists()
+
+            assert run_ours.main([*args, "--overwrite"]) == 0
+            assert len(again.bodies) == 1 + 2  # the run was repeated, not resumed
+    assert final.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_point_check_names_the_partial_and_the_resume_flag(tmp_path):
+    """The point that fails ``check_point`` is not kept, the earlier ones are: say where they are."""
+    items = make_items(1 + 2 * 2)
+    calls: list[int] = []
+
+    def check(point: dict[str, Any]) -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            raise ValueError("fixed_len point at rate inf: every request failed (x); nothing")
+
+    with UvicornServer(FakeBench().app) as server, pytest.raises(ValueError) as caught:
+        await within(
+            TIMEOUT * 2,
+            run_sweep(
+                server.url,
+                engine="nanoserve",
+                items=items,
+                workload=workload_meta(items, seed=3, path_sha256=None),
+                rates=[math.inf, math.inf],
+                warmup=1,
+                hardware="H",
+                checkpoint_path=tmp_path,
+                check_point=check,
+                **SWEEP,
+            ),
+        )
+    message = str(caught.value)
+    partial = tmp_path / "nanoserve__h__fake__sharegpt.partial.json"
+    assert message.startswith("fixed_len point at rate inf: every request failed")
+    assert str(partial) in message and "--resume" in message and "1 finished point" in message
+    assert len(json.loads(partial.read_text())["points"]) == 1
+
+
 # --- the fixed-length workload ------------------------------------------------------------------------
 
 
