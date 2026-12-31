@@ -63,7 +63,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.repo_url import RepoUrlError, origin_clone_url
+from scripts.repo_url import CLONE_URL_RE, RepoUrlError, origin_clone_url
 
 ARTIFACTS_DIR = Path("artifacts") / "kaggle"  # relative to the working directory
 
@@ -71,9 +71,7 @@ MARKERS = ("cuda", "cuda-parity", "record-golden", "smoke", "bench")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _NONCE_RE = re.compile(r"^[0-9A-Za-z]{1,64}$")
-# What ``scripts.repo_url.clone_url`` returns, as the kernel's shell line needs it: no space, quote
-# or shell metacharacter can be in it.
-_REPO_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+\.git$")
+_REPO_URL_RE = CLONE_URL_RE  # what ``clone_url`` returns: the kernel's shell line needs it plain
 # Kaggle's title limit as documented. The probe run measured only that a 36-character title is accepted.
 TITLE_MAX = 50
 
@@ -211,7 +209,9 @@ def _check_inputs(branch: str, commit: str, marker: str, nonce: str, repo_url: s
     if not _NONCE_RE.fullmatch(nonce):
         raise ValueError(f"nonce {nonce!r} is not alphanumeric")
     if not _REPO_URL_RE.fullmatch(repo_url):
-        raise ValueError(f"repo_url {repo_url!r} is not an https clone URL ending in .git")
+        raise ValueError(
+            "repo_url is not a plain https clone URL ending in .git"
+        )  # never echoed: it may carry a token
 
 
 def _pytest(expr: str) -> str:
