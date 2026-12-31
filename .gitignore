@@ -26,6 +26,8 @@ models/
 # docs/RESULTS.md are generated from it). Raw and large outputs go under artifacts/ (ignored below).
 docs/RESULTS.local.md
 bench/results/*.log
+# Checkpoints of an unfinished or just finished run (bench.sweep; load_results rejects them).
+bench/results/.checkpoints/
 
 # Rendered figures land in docs/figures/ via gen_figures.py; keep the source
 # markdown, regenerate the PNGs. Uncomment the next line to keep PNGs out of git.
