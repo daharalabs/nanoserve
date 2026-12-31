@@ -16,6 +16,7 @@ import gc
 import math
 from dataclasses import dataclass
 
+import pytest
 import torch
 
 from nanoserve.attention import triton_paged
@@ -79,6 +80,24 @@ def spy_runner(monkeypatch, launches: list[int]) -> list[StepRecord]:
 
     monkeypatch.setattr(ModelRunner, "execute", spying)
     return records
+
+
+def skip_unless_native_bf16(dtype: torch.dtype | None) -> None:
+    """Skip the running test when ``dtype`` is bfloat16 and this GPU has no native bfloat16.
+
+    ``torch.cuda.is_bf16_supported()`` answers True on a Kaggle T4 (it emulates), so the gate asks
+    ``including_emulation=False``: the answer is then the hardware's. The skip reason names the
+    capability, so a skipped report says why; any other dtype passes through.
+    """
+    if dtype is not torch.bfloat16:
+        return
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device: the bfloat16 cases need one with native bfloat16")
+    if not torch.cuda.is_bf16_supported(including_emulation=False):
+        pytest.skip(
+            "this GPU has no native bfloat16 (torch.cuda.is_bf16_supported"
+            "(including_emulation=False) is False); the A100 runs these cases"
+        )
 
 
 def free_cuda() -> None:
