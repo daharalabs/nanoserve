@@ -69,11 +69,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # On a pull request github.sha is the synthetic merge commit; the stamp is the head commit.
       - name: Build the CPU image
         run: >
           docker build
           --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu
-          --build-arg NANOSERVE_GIT_COMMIT=${{ github.sha }}
+          --build-arg NANOSERVE_GIT_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
           -t nanoserve:ci .
       - run: docker run --rm nanoserve:ci python -c "import nanoserve"
-      - run: docker compose config -q
+      - run: docker compose --profile nanoserve config -q
+      - run: docker compose --profile vllm config -q

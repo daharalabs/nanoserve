@@ -110,15 +110,16 @@ kaggle-smoke:
 # The container image, CPU flavour (the same build the `docker` CI job runs; the CUDA flavour,
 # TORCH_INDEX=https://download.pytorch.org/whl/cu132, is never built or run by this repository).
 # The build needs the network for the base images, PyPI and the PyTorch index. Then, for example,
-#   docker run --rm nanoserve:local python -c "import nanoserve"
+#   docker run --rm nanoserve:cpu-local python -c "import nanoserve"
 TORCH_INDEX ?= https://download.pytorch.org/whl/cpu
 docker-build:
 	docker build --build-arg TORCH_INDEX=$(TORCH_INDEX) \
-		--build-arg NANOSERVE_GIT_COMMIT=$(shell git rev-parse HEAD) -t nanoserve:local .
+		--build-arg NANOSERVE_GIT_COMMIT=$(shell git rev-parse HEAD) -t nanoserve:cpu-local .
 
-# Parse and validate docker-compose.yml (no image is pulled or built).
+# Parse and validate docker-compose.yml for each profile (no image is pulled or built).
 docker-config:
-	docker compose config -q
+	docker compose --profile nanoserve config -q
+	docker compose --profile vllm config -q
 
 # The local gate before opening a PR.
 check: lint test readme-check

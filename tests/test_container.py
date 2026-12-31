@@ -93,6 +93,11 @@ def test_dockerignore_lists_secrets_and_state() -> None:
     lines = {line.strip() for line in DOCKERIGNORE.read_text().splitlines()}
     for required in (".env", ".env.*", ".git", "models/", "artifacts/"):
         assert required in lines, f"{required} missing from .dockerignore"
+    # Docker's patterns are relative to the context root: nested secrets need their own patterns.
+    for nested in ("**/__pycache__", "**/.env", "**/.env.*"):
+        assert nested in lines, f"{nested} missing from .dockerignore"
+    # A later `!` line would re-include a secret; only the example file may be re-included.
+    assert [line for line in lines if line.startswith("!")] == ["!.env.example"]
 
 
 def test_no_token_named_arg_or_env_and_no_copy_of_dotenv() -> None:
@@ -149,9 +154,11 @@ def test_ci_job_and_make_targets() -> None:
     runs = "\n".join(s.get("run", "") for s in steps)
     assert f"TORCH_INDEX={CPU_INDEX}" in runs
     assert 'python -c "import nanoserve"' in runs
-    assert "docker compose config -q" in runs
+    assert "docker compose --profile nanoserve config -q" in runs
+    assert "docker compose --profile vllm config -q" in runs
     makefile = (ROOT / "Makefile").read_text()
     phony = next(line for line in makefile.splitlines() if line.startswith(".PHONY"))
+    assert "-t nanoserve:cpu-local" in makefile
     for target in ("docker-build", "docker-config"):
         assert target in phony.split()
         assert re.search(rf"^{target}:", makefile, re.MULTILINE)
@@ -160,3 +167,66 @@ def test_ci_job_and_make_targets() -> None:
 @pytest.mark.parametrize("path", [DOCKERFILE, COMPOSE])
 def test_cuda_flavour_is_marked_not_built(path: Path) -> None:
     assert "never built" in path.read_text().lower()
+
+
+def test_literal_pins() -> None:
+    # Frozen from v0.1 through v0.2 (design section 7): moving it is Sourav's decision, so the
+    # values are spelled out here and a consistent change of pins.py and compose still fails.
+    assert pins.VLLM_VERSION == "0.36.0"
+    assert pins.VLLM_IMAGE == "vllm/vllm-openai:v0.36.0"
+    assert _compose()["services"]["vllm"]["image"] == "vllm/vllm-openai:v0.36.0"
+
+
+def _default(value: str) -> str:
+    """The default of a compose ``${NAME:-default}`` value."""
+    match = re.fullmatch(r"\$\{(\w+):-([^}]*)\}", value)
+    assert match, f"{value!r} is not ${{NAME:-default}}"
+    return match.group(2)
+
+
+def test_model_volume_is_the_model_dir_and_writable() -> None:
+    model_dir = _names("ENV")["MODEL_DIR"]
+    service = _compose()["services"]["nanoserve"]
+    assert service["environment"].get("MODEL_DIR", model_dir) == model_dir
+    mounts = [v for v in service["volumes"] if v.split(":")[1] == model_dir]
+    assert len(mounts) == 1, f"no volume mounted at MODEL_DIR={model_dir}"
+    assert not mounts[0].endswith(":ro")
+    assert len(mounts[0].split(":")) == 2  # no mode: read-write
+    # The directory exists in the image and belongs to the user that runs the server.
+    runs = [rest for kw, rest in _instructions() if kw == "RUN"]
+    assert any(model_dir in r and "chown" in r for r in runs)
+    first_user = next(i for i, (kw, _) in enumerate(_instructions()) if kw == "USER")
+    own = next(i for i, (kw, r) in enumerate(_instructions()) if kw == "RUN" and "chown" in r)
+    assert own < first_user
+    # a named volume must be declared
+    source = mounts[0].split(":")[0]
+    assert source.startswith(".") or source in _compose()["volumes"]
+
+
+def test_services_are_alternatives_with_matched_settings() -> None:
+    services = _compose()["services"]
+    assert services["nanoserve"]["profiles"] == ["nanoserve"]
+    assert services["vllm"]["profiles"] == ["vllm"]
+    env = services["nanoserve"]["environment"]
+    ours = float(_default(env["NANOSERVE_GPU_MEMORY_UTILIZATION"]))
+    command = services["vllm"]["command"]
+    theirs = float(_default(command[command.index("--gpu-memory-utilization") + 1]))
+    assert ours == theirs == pins.GPU_MEMORY_UTILIZATION
+    length = int(_default(command[command.index("--max-model-len") + 1]))
+    assert length == pins.MAX_MODEL_LEN
+    assert "same number" in COMPOSE.read_text()
+
+
+def test_distinct_image_tags_and_commit_through_compose() -> None:
+    service = _compose()["services"]["nanoserve"]
+    assert service["image"] == "nanoserve:cuda-local"
+    assert service["image"] != "nanoserve:cpu-local"
+    assert "NANOSERVE_GIT_COMMIT" in service["build"]["args"]
+    assert _default(service["build"]["args"]["NANOSERVE_GIT_COMMIT"]) == ""
+
+
+def test_commit_arg_sits_after_the_heavy_layers() -> None:
+    steps = _instructions()
+    arg = next(i for i, (kw, r) in enumerate(steps) if kw == "ARG" and "NANOSERVE_GIT_COMMIT" in r)
+    torch = max(i for i, (kw, r) in enumerate(steps) if kw == "RUN" and "torch" in r)
+    assert arg > torch

@@ -19,8 +19,6 @@ FROM python:3.12-slim
 
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu132
 ARG TORCH_VERSION=2.15.0
-# The commit the image was built from (there is no .git in the image); empty means unset.
-ARG NANOSERVE_GIT_COMMIT=""
 
 # build-essential: Triton compiles its kernels with a C compiler at first launch.
 RUN apt-get update \
@@ -53,13 +51,20 @@ COPY README.md ./
 COPY nanoserve ./nanoserve
 RUN uv pip install --no-cache --no-sources --no-deps -e .
 
+# MODEL_DIR is where the loader keeps (and downloads into) the model: it must belong to the user
+# that runs the server. Mount a writable volume at exactly this path to keep the weights.
 RUN useradd --create-home --uid 10001 app \
-    && mkdir -p /home/app/.cache/huggingface \
-    && chown -R app:app /home/app
+    && mkdir -p /models /home/app/.cache/huggingface \
+    && chown -R app:app /models /home/app
+
+# The commit the image was built from (there is no .git in the image); empty means unset. Declared
+# after the heavy layers so a new commit does not invalidate them.
+ARG NANOSERVE_GIT_COMMIT=""
 
 USER app
 ENV HOME=/home/app \
     HF_HOME=/home/app/.cache/huggingface \
+    MODEL_DIR=/models \
     HOST=0.0.0.0 \
     PORT=8000 \
     NANOSERVE_ATTENTION_BACKEND=reference \

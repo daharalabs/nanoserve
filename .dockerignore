@@ -1,7 +1,11 @@
 # Keep secrets, state and bulk out of the build context (the Dockerfile copies only what it names,
-# but `docker build` still sends the whole context to the daemon).
+# but `docker build` still sends the whole context to the daemon). Docker's patterns are relative
+# to the context root, so nested paths need the `**/` forms. The last matching line wins: the only
+# `!` line is the example file, and it comes after the patterns it re-includes from.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 .git
 .github
@@ -9,8 +13,8 @@
 .superpowers
 .pytest_cache
 .ruff_cache
-__pycache__
-*.py[cod]
+**/__pycache__
+**/*.py[cod]
 models/
 artifacts/
 docs/
