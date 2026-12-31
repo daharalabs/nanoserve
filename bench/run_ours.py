@@ -363,10 +363,15 @@ def validate_settings(args: argparse.Namespace) -> None:
             "--engine vllm cannot be combined with --serve: this command starts only nanoserve; "
             "start vLLM yourself and pass --base-url"
         )
-    if args.engine == "vllm" and args.stamp_json is not None and args.hardware is None:
+    if args.engine == "vllm" and args.hardware is None:
         raise ValueError(
-            "--engine vllm with --stamp-json needs --hardware: the label cannot be read from "
-            "vLLM's /health"
+            "--engine vllm needs --hardware (and usually --stamp-json): the label and the stamp "
+            "cannot be read from vLLM's /health, and the file would say hardware unknown"
+        )
+    if args.stamp_json is not None and args.serve is not None:
+        raise ValueError(
+            "--stamp-json cannot be combined with --serve: the server this command starts "
+            "stamps itself on /health, and the file would silently replace that stamp"
         )
     load_stamp(args.stamp_json)
     if args.workload == "fixed_len":
@@ -497,6 +502,7 @@ async def sweep_and_write(
         server_stamp=load_stamp(args.stamp_json),
         checkpoint_path=args.checkpoint_dir or args.out_dir / CHECKPOINT_SUBDIR,
         resume=args.resume,
+        replace_checkpoint=args.overwrite,
         check_point=check_point,
     )
     try:

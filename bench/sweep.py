@@ -257,10 +257,32 @@ def _comparable(result: dict[str, Any]) -> dict[str, Any]:
         "client_settings.request_timeout_s": settings.get("request_timeout_s"),
         "client_settings.health_interval_s": settings.get("health_interval_s"),
         "client_env.git_commit": _mapping(result.get("client_env")).get("git_commit"),
+        "server_env_overrides": result.get("server_env_overrides"),
     }
     view.update({f"server.engine.{key}": engine.get(key) for key in RESUME_ENGINE_KEYS})
     view.update({f"server.env.{key}": env.get(key) for key in RESUME_ENV_KEYS})
     return round_floats(view)
+
+
+def refuse_to_clobber(path: Path) -> None:
+    """Raise ``ResumeError`` when ``path`` is a checkpoint with points, or cannot be read.
+
+    A run that does not resume would overwrite the file at its first new point and lose the
+    measured points. A missing file, or a partial with no points, is fine.
+    """
+    if not path.exists():
+        return
+    try:
+        points = json.loads(path.read_text(encoding="utf-8")).get("points")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as error:
+        raise ResumeError(
+            f"cannot start: {path} is not readable JSON ({error}); remove it, or resume"
+        ) from error
+    if points:
+        raise ResumeError(
+            f"cannot start: {path} holds {len(points)} measured points of an earlier run; "
+            f"pass resume (--resume) to continue it, or remove the file to start over"
+        )
 
 
 def _differs(name: str, partial: Any, now: Any, path: Path) -> ResumeError:
@@ -344,6 +366,7 @@ async def run_sweep(
     checkpoint_path: Path | None = None,
     on_point: Callable[[dict[str, Any]], None] | None = None,
     resume: bool = False,
+    replace_checkpoint: bool = False,
     check_point: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run the warmup and every point against ``base_url`` and return the results dictionary.
@@ -371,8 +394,14 @@ async def run_sweep(
     checkpointed (the fixed-length workload checks its token totals there); a raise stops the run
     and leaves the point out of the checkpoint.
 
+    Without ``resume``, a checkpoint file that already holds points (or cannot be read) is not
+    overwritten: the run refuses with ``ResumeError`` before the warmup, because the points cost
+    a measurement. ``replace_checkpoint`` overwrites it (the CLI's ``--overwrite``); a partial
+    with no points is always replaced.
+
     Raises ``RuntimeError`` when the server's ``/health`` is not a 200 (the run stops before the
-    warmup), ``ResumeError`` when ``resume`` finds a partial that is not this run, and
+    warmup), ``ResumeError`` when ``resume`` finds a partial that is not this run or a run
+    without ``resume`` finds a partial that holds points, and
     ``OpenFileLimitError`` when the process cannot hold a point's connections.
     """
     if not rates:
@@ -444,6 +473,8 @@ async def run_sweep(
         }
 
     checkpoint = None if checkpoint_path is None else checkpoint_file(checkpoint_path, file_name)
+    if checkpoint is not None and not resume and not replace_checkpoint:
+        refuse_to_clobber(checkpoint)
     points: list[dict[str, Any]] = []
     if resume and checkpoint is not None:
         partial = load_checkpoint(checkpoint, result_with([]), rates=rates, slices=slices)

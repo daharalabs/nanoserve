@@ -80,8 +80,9 @@ def load_results(results_dir: Path) -> list[dict]:
     """Read every ``*.json`` of ``results_dir``, sorted by file name; check the schema.
 
     A directory that does not exist holds no results. A file marked ``"complete": false`` is a
-    checkpoint of an unfinished run (``bench.sweep``) and raises ``ResultsError``. Each returned dictionary is the file's
-    content plus ``_file``, the file's name, which the Source column links to.
+    checkpoint of an unfinished run (``bench.sweep``) and raises ``ResultsError``. Each returned
+    dictionary is the file's content plus ``_file``, the file's name, which the Source column
+    links to.
     """
     if not results_dir.is_dir():
         return []

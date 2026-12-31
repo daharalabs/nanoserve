@@ -708,3 +708,31 @@ def test_points_that_cannot_be_ranked_are_a_results_error(tmp_path):
     _write(tmp_path, "edited.json", ours)
     with pytest.raises(ResultsError, match=r"edited\.json"):
         load_results(tmp_path)
+
+
+# --- the dtype string form (a contract with the vLLM stamp) -------------------------------------
+
+
+def test_nanoserves_dtype_stamp_form_is_str_of_the_torch_dtype():
+    import torch
+
+    assert _ours()["server"]["engine"]["dtype"] == str(torch.bfloat16) == "torch.bfloat16"
+
+
+@pytest.mark.parametrize("form", ["bfloat16", "BF16", "torch.bfloat16 ", "auto", "torch.float16"])
+def test_a_vllm_dtype_in_another_form_gives_no_ratio(form):
+    """The vLLM stamp (Task 4, ``bench/run_vllm.py``) must write exactly ``str(torch.bfloat16)``,
+    ``"torch.bfloat16"``, the form nanoserve stamps: the strings are compared as they are, so any
+    other spelling of the same dtype makes the pair not comparable."""
+    theirs = _theirs()
+    theirs["server"]["engine"]["dtype"] = form
+    ratio, reason = headline_ratio(_ours(), theirs)
+    assert ratio is None
+    assert reason == f"server.engine.dtype differs (ours 'torch.bfloat16', theirs {form!r})"
+
+
+def test_the_identical_dtype_form_gives_a_ratio():
+    theirs = _theirs()
+    theirs["server"]["engine"]["dtype"] = "torch.bfloat16"
+    ratio, reason = headline_ratio(_ours(), theirs)
+    assert reason == "" and ratio is not None

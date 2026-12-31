@@ -239,6 +239,32 @@ def test_engine_vllm_with_a_stamp_but_no_hardware_is_refused(tmp_path, words, ca
     assert "--hardware" in capsys.readouterr().err
 
 
+def test_engine_vllm_needs_a_hardware_label_or_a_stamp_file(tmp_path, words, capsys):
+    # Neither: the file would say hardware "unknown" and carry no dtype, so no ratio is possible.
+    code = run_ours.main(["--base-url", "http://127.0.0.1:9", "--engine", "vllm", *cli(tmp_path)])
+    assert code == 1
+    assert "--hardware" in capsys.readouterr().err
+
+
+def test_a_hardware_label_alone_is_enough_for_engine_vllm(tmp_path, words):
+    with UvicornServer(FakeBench().app) as server:
+        args = ["--base-url", server.url, "--engine", "vllm", "--hardware", "A100"]
+        assert run_ours.main([*args, *cli(tmp_path)]) == 0
+
+
+def test_stamp_json_with_serve_is_refused_and_nothing_starts(tmp_path, words, monkeypatch, capsys):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a process was started")
+
+    monkeypatch.setattr(run_ours.subprocess, "Popen", refuse)
+    stamp = tmp_path / "stamp.json"
+    stamp.write_text(json.dumps(INJECTED), encoding="utf-8")
+    code = run_ours.main(["--serve", "some-model", "--stamp-json", str(stamp), *cli(tmp_path)])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "--stamp-json" in err and "--serve" in err
+
+
 @pytest.mark.parametrize(
     "content",
     ["{ not json", "[1, 2]", '{"engine": 3}', '{"env": "x"}', '{"other": {}}'],

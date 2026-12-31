@@ -303,17 +303,44 @@ async def test_resume_without_a_partial_starts_fresh(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_without_resume_an_old_partial_is_started_over(tmp_path):
+async def test_without_resume_a_partial_with_points_is_not_overwritten(tmp_path):
+    await interrupt_after(tmp_path, 3)
+    before = partial_file(tmp_path).read_text(encoding="utf-8")
+    fake = FakeBench()
+    with pytest.raises(ResumeError, match="resume") as error:
+        await sweep(tmp_path, fake=fake)
+    assert str(partial_file(tmp_path)) in str(error.value)
+    assert "remove" in str(error.value)
+    assert fake.bodies == []  # refused before the warmup
+    assert partial_file(tmp_path).read_text(encoding="utf-8") == before
+
+
+@pytest.mark.asyncio
+async def test_replace_checkpoint_starts_over(tmp_path):
     await interrupt_after(tmp_path, 3)
     fake = FakeBench()
-    await interrupt_after_fresh(tmp_path, fake, 1)
+    with pytest.raises(Interrupted):
+        await sweep(tmp_path, fake=fake, replace_checkpoint=True, on_point=stop_after(1))
     assert len(fake.bodies) == WARMUP + PER_POINT  # everything again, from the warmup
     assert len(read_partial(tmp_path)["points"]) == 1
 
 
-async def interrupt_after_fresh(directory: Path, fake: FakeBench, count: int) -> None:
-    with pytest.raises(Interrupted):
-        await sweep(directory, fake=fake, on_point=stop_after(count))
+@pytest.mark.asyncio
+async def test_an_empty_partial_may_be_overwritten(tmp_path):
+    await sweep(tmp_path, items=full_items(), on_point=None)
+    partial = read_partial(tmp_path)
+    partial["points"] = []
+    partial_file(tmp_path).write_text(json.dumps(partial), encoding="utf-8")
+    result = await sweep(tmp_path)
+    assert len(result["points"]) == 4
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_partial_is_not_overwritten_either(tmp_path):
+    partial_file(tmp_path).write_text("{ not json", encoding="utf-8")
+    with pytest.raises(ResumeError, match="not readable"):
+        await sweep(tmp_path)
+    assert partial_file(tmp_path).read_text(encoding="utf-8") == "{ not json"
 
 
 # --- resume refuses a partial that is not the same run ---------------------------------------------
@@ -326,6 +353,9 @@ TAMPERED = [
     (("slo", "ttft_ms"), 500.0),
     (("slo", "tpot_ms"), 50.0),
     (("request", "temperature"), 0.7),
+    (("request", "endpoint"), "/v1/chat/completions"),
+    (("request", "ignore_eos"), False),
+    (("server_env_overrides",), {"NANOSERVE_KV_BLOCKS": "9"}),
     (("warmup",), 9),
     (("seed",), 9),
     (("workload", "num_requests"), 99),
@@ -389,6 +419,7 @@ async def test_resume_refuses_a_partial_whose_field_differs(tmp_path, path, valu
 
 RUN_CHANGES = [
     ({"hardware": "Other GPU"}, "hardware"),
+    ({"server_env_overrides": {"NANOSERVE_KV_BLOCKS": "9"}}, "server_env_overrides"),
     ({"seed": 4}, "seed"),
     ({"warmup": 3, "items": make_items(3 + PER_POINT * 4)}, "warmup"),
     ({"temperature": 0.5}, "request.temperature"),

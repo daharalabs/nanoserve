@@ -190,28 +190,38 @@ def tokenizer_codec(
 def check_fixed_len_totals(
     point: dict[str, Any], *, num_requests: int, prompt_tokens: int, output_tokens: int
 ) -> None:
-    """Raise ``ValueError`` unless the point's token totals are exactly the workload's sizes.
+    """Raise ``ValueError`` unless the requests that completed had exactly the workload's sizes.
 
-    The server's usage (``total_prompt_tokens``, ``total_completion_tokens``) must equal
-    ``num_requests`` times ``prompt_tokens`` and ``output_tokens``, and the point must hold
-    ``num_requests`` requests. A request that failed adds nothing to the totals, so a point with
-    failures raises too, naming the reasons.
+    The server's usage is summed over the successful requests only (``bench.metrics`` sums
+    ``completion_tokens`` and ``prompt_tokens`` over the ok records), so
+    ``total_prompt_tokens`` must equal ``num_ok * prompt_tokens`` and ``total_completion_tokens``
+    ``num_ok * output_tokens``; the point must hold ``num_requests`` requests, ``num_ok`` of
+    them ok and ``num_failed`` not. A saturated point may legitimately lose requests to the
+    timeout: it has failures, so the headline already excludes it, and it passes here when what
+    did complete was exact. A point where every request failed measured nothing (``0 == 0``
+    would pass vacuously), so it raises, naming the failure reasons.
     """
+    num_ok, num_failed = point.get("num_ok"), point.get("num_failed")
+    rate = point.get("request_rate")
+    if num_ok == 0:
+        raise ValueError(
+            f"fixed_len point at rate {rate}: every request failed "
+            f"({point.get('failure_reasons')}); nothing was measured"
+        )
     problems: list[str] = []
     if point.get("num_requests") != num_requests:
         problems.append(f"num_requests is {point.get('num_requests')}, expected {num_requests}")
-    expected = {
-        "total_prompt_tokens": num_requests * prompt_tokens,
-        "total_completion_tokens": num_requests * output_tokens,
-    }
-    for key, want in expected.items():
-        if point.get(key) != want:
-            problems.append(f"{key} is {point.get(key)}, expected {want}")
+    if not (isinstance(num_ok, int) and isinstance(num_failed, int)) or (
+        num_ok + num_failed != num_requests
+    ):
+        problems.append(f"num_ok {num_ok} + num_failed {num_failed} is not {num_requests}")
+    if isinstance(num_ok, int):
+        expected = {
+            "total_prompt_tokens": num_ok * prompt_tokens,
+            "total_completion_tokens": num_ok * output_tokens,
+        }
+        for key, want in expected.items():
+            if point.get(key) != want:
+                problems.append(f"{key} is {point.get(key)}, expected {want} (num_ok {num_ok})")
     if problems:
-        failed = point.get("num_failed")
-        if failed:
-            problems.append(f"{failed} requests failed ({point.get('failure_reasons')})")
-        raise ValueError(
-            f"fixed_len point at rate {point.get('request_rate')} is not exact: "
-            + "; ".join(problems)
-        )
+        raise ValueError(f"fixed_len point at rate {rate} is not exact: " + "; ".join(problems))

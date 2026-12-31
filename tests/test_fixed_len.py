@@ -186,18 +186,134 @@ def test_completion_total_off_by_one_raises():
         check(point(total_completion_tokens=10 * OUTPUT_TOKENS - 1))
 
 
-def test_a_point_with_failed_requests_names_the_failures():
-    failed = point(
-        num_ok=9,
-        num_failed=1,
-        failure_reasons={"timeout": 1},
-        total_prompt_tokens=9 * PROMPT_TOKENS,
-        total_completion_tokens=9 * OUTPUT_TOKENS,
-    )
-    with pytest.raises(ValueError, match="timeout"):
-        check(failed)
+def failed_point(ok: int, **overrides):
+    """A point of 10 requests of which ``ok`` succeeded (tokens are summed over ok requests)."""
+    fields = {
+        "num_ok": ok,
+        "num_failed": 10 - ok,
+        "failure_reasons": {"timeout": 10 - ok} if ok < 10 else {},
+        "total_prompt_tokens": ok * PROMPT_TOKENS,
+        "total_completion_tokens": ok * OUTPUT_TOKENS,
+    }
+    return point(**{**fields, **overrides})
+
+
+def test_a_saturated_point_with_failures_and_exact_ok_totals_passes():
+    # Some requests timed out; the ones that completed have exact lengths. The point has failures,
+    # so it is already excluded from the headline; the exactness check must not abort the run.
+    assert check(failed_point(7)) is None
+
+
+def test_ok_totals_that_are_off_fail_even_when_some_requests_failed():
+    bad = failed_point(7, total_prompt_tokens=7 * PROMPT_TOKENS + 1)
+    with pytest.raises(ValueError, match="total_prompt_tokens"):
+        check(bad)
+    bad = failed_point(7, total_completion_tokens=7 * OUTPUT_TOKENS - 1)
+    with pytest.raises(ValueError, match="total_completion_tokens"):
+        check(bad)
+
+
+def test_the_totals_are_compared_with_num_ok_not_num_requests():
+    # 10 requests, 7 ok: the full-point totals (10 * sizes) would be wrong for this point.
+    with pytest.raises(ValueError, match="total_prompt_tokens"):
+        check(failed_point(7, total_prompt_tokens=10 * PROMPT_TOKENS))
+
+
+def test_a_point_where_every_request_failed_raises_instead_of_passing_as_zero():
+    # 0 == 0 would pass vacuously; an all-failed point measured nothing, so the run stops and says so.
+    with pytest.raises(ValueError, match="every request failed.*timeout"):
+        check(failed_point(0))
+
+
+def test_ok_and_failed_must_add_up_to_num_requests():
+    with pytest.raises(ValueError, match="num_ok"):
+        check(point(num_ok=9, num_failed=0))
 
 
 def test_a_point_of_the_wrong_size_raises():
     with pytest.raises(ValueError, match="num_requests"):
         check(point(num_requests=9))
+
+
+# --- build_from_prompts: reading the ShareGPT stream ----------------------------------------------
+
+
+class Stream:
+    """A stream of ShareGPT-style items that counts how many were pulled."""
+
+    def __init__(self, codec, prompts):
+        encode, _ = codec
+        self.items = [WorkItem(p, len(encode(p)), 4) for p in prompts]
+        self.pulled = 0
+
+    def __iter__(self):
+        for item in self.items:
+            self.pulled += 1
+            yield item
+
+
+def random_prompts(count, seed=11):
+    rng = random.Random(seed)
+    return [
+        " ".join("".join(rng.choices("abcdefghijklmnop", k=rng.randint(3, 9))) for _ in range(5))
+        for _ in range(count)
+    ]
+
+
+def test_build_from_prompts_grows_the_source_when_the_first_read_is_too_short(codec, monkeypatch):
+    from bench.workloads import fixed_len
+
+    monkeypatch.setattr(fixed_len, "SOURCE_MARGIN", 0.3)  # the first read cannot reach 10 prompts
+    encode, decode = codec
+    stream = Stream(codec, random_prompts(200))
+    items, source_hash = fixed_len.build_from_prompts(
+        stream,
+        encode,
+        decode,
+        num_items=10,
+        prompt_tokens=PROMPT_TOKENS,
+        output_tokens=OUTPUT_TOKENS,
+        seed=0,
+    )
+    assert len(items) == 10
+    assert all(len(encode(item.prompt)) == PROMPT_TOKENS for item in items)
+    first_read = 0.3 * 10 * PROMPT_TOKENS / (len(encode(stream.items[0].prompt)))
+    assert stream.pulled > first_read + 1  # it retried with a longer source
+    assert stream.pulled < 200  # and read no more than it needed
+    assert len(source_hash) == 64
+
+
+def test_build_from_prompts_skips_windows_that_fail_the_reencode_check(codec):
+    from bench.workloads import fixed_len
+
+    encode, decode = codec
+    prompts = [f"w{i} café déjà naïve 日本語 résumé n{i * 7}" for i in range(80)]
+    items, _ = fixed_len.build_from_prompts(
+        Stream(codec, prompts),
+        encode,
+        decode,
+        num_items=15,
+        prompt_tokens=PROMPT_TOKENS,
+        output_tokens=OUTPUT_TOKENS,
+        seed=0,
+    )
+    assert len(items) == 15
+    assert all(len(encode(item.prompt)) == PROMPT_TOKENS for item in items)
+
+
+def test_build_from_prompts_says_when_the_sample_ran_out(codec):
+    from bench.workloads import fixed_len
+
+    encode, decode = codec
+    stream = Stream(codec, random_prompts(3))
+    with pytest.raises(FixedLenError, match="ran out"):
+        fixed_len.build_from_prompts(
+            stream,
+            encode,
+            decode,
+            num_items=50,
+            prompt_tokens=PROMPT_TOKENS,
+            output_tokens=OUTPUT_TOKENS,
+            seed=0,
+        )
+    assert stream.pulled == 3  # it read the whole stream and stopped
