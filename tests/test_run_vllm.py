@@ -604,6 +604,181 @@ def test_a_signal_to_the_command_stops_the_vllm_group(tmp_path, fake_vllm, sig):
             os.killpg(proc.pid, signal.SIGKILL)
 
 
+# --- checks that run before anything is spawned ------------------------------------------------------
+
+DRIFTED = {**VENV_INFO, "vllm_version": "0.35.9"}
+
+
+def forbid_spawn(monkeypatch) -> list[Any]:
+    """Replace the process starter of ``serve_vllm`` by one that fails the test when it is called."""
+    calls: list[Any] = []
+
+    def spawn(*args: Any, **kwargs: Any):
+        calls.append((args, kwargs))
+        raise AssertionError("a process was started before the checks passed")
+
+    monkeypatch.setattr(run_vllm, "serve_process", spawn)
+    return calls
+
+
+def test_a_drifted_vllm_venv_is_refused_before_anything_is_spawned(
+    tmp_path, fake_vllm, monkeypatch
+):
+    calls = forbid_spawn(monkeypatch)
+    monkeypatch.setattr(run_vllm, "probe_venv", lambda venv_python: dict(DRIFTED))
+    with pytest.raises(run_vllm.StampError) as caught, serve(tmp_path, fake_vllm):
+        raise AssertionError("vLLM was started")
+    assert "0.35.9" in str(caught.value) and pins.VLLM_VERSION in str(caught.value)
+    assert calls == []
+    assert not (tmp_path / "pids.json").exists()
+    assert not (tmp_path / "vllm.log").exists()
+
+
+def test_the_command_refuses_a_drifted_vllm_venv_before_it_starts_vllm(
+    tmp_path, fake_vllm, monkeypatch, capsys
+):
+    monkeypatch.setattr(run_vllm, "probe_venv", lambda venv_python: dict(DRIFTED))
+    assert run_vllm.main(cli(tmp_path, fake_vllm)) == 1
+    err = capsys.readouterr().err
+    assert "0.35.9" in err and pins.VLLM_VERSION in err
+    assert not (tmp_path / "pids.json").exists()
+    assert list((tmp_path / "out").glob("*.json")) == []
+
+
+def test_an_env_json_key_the_runner_measures_is_refused_before_anything_starts(
+    tmp_path, fake_vllm, capsys
+):
+    clash = tmp_path / "env.json"
+    clash.write_text(json.dumps({"cpu": 8, "torch_cuda": "12.9"}), encoding="utf-8")
+    assert run_vllm.main(cli(tmp_path, fake_vllm, "--env-json", str(clash))) == 1
+    assert "torch_cuda" in capsys.readouterr().err
+    assert not (tmp_path / "pids.json").exists()  # vLLM never started
+
+
+def test_check_arguments_refuses_an_env_json_that_replaces_a_measured_key(tmp_path, fake_vllm):
+    clash = tmp_path / "env.json"
+    clash.write_text(json.dumps({"vllm": "9.9.9"}), encoding="utf-8")
+    args = run_vllm.build_parser().parse_args(cli(tmp_path, fake_vllm, "--env-json", str(clash)))
+    args.engine, args.stamp_json = "vllm", None
+    with pytest.raises(run_vllm.StampError, match="vllm"):
+        run_vllm.check_arguments(args)
+
+
+def test_an_existing_result_file_is_refused_before_vllm_starts(tmp_path, fake_vllm, capsys):
+    out = tmp_path / "out"
+    out.mkdir()
+    existing = out / "vllm__nvidia-a100-sxm4-40gb__label-x__sharegpt.json"
+    existing.write_text("{}", encoding="utf-8")
+    assert run_vllm.main(cli(tmp_path, fake_vllm)) == 1
+    err = capsys.readouterr().err
+    assert existing.name in err and "--overwrite" in err
+    assert not (tmp_path / "pids.json").exists()  # vLLM never started
+    assert existing.read_text(encoding="utf-8") == "{}"
+    assert run_vllm.main(cli(tmp_path, fake_vllm, "--overwrite")) == 0  # the flag lifts it
+
+
+def test_the_result_file_name_check_follows_the_workload_and_the_model_when_no_label_is_given(
+    tmp_path, fake_vllm, capsys
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json").write_text("{}")
+    args = cli(tmp_path, fake_vllm, "--workload", "fixed_len")
+    del args[args.index("--model-label") : args.index("--model-label") + 2]
+    args += ["--prompt-tokens", "8", "--output-tokens", "4"]
+    assert run_vllm.main(args) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert not (tmp_path / "pids.json").exists()
+
+
+@pytest.mark.parametrize("port", ["-1", "65536", "70000"])
+def test_a_port_outside_1_to_65535_is_a_clean_argument_error(tmp_path, fake_vllm, capsys, port):
+    assert run_vllm.main(cli(tmp_path, fake_vllm, "--port", port)) == 1
+    err = capsys.readouterr().err
+    assert "--port" in err and "Traceback" not in err
+    assert not (tmp_path / "pids.json").exists()
+
+
+@pytest.mark.parametrize("port", [0, -1, 65536])
+def test_serve_vllm_called_with_a_bad_port_raises_at_once(tmp_path, fake_vllm, monkeypatch, port):
+    calls = forbid_spawn(monkeypatch)
+    began = time.monotonic()
+    with (
+        pytest.raises(ValueError, match="port"),
+        run_vllm.serve_vllm(
+            "m",
+            port,
+            max_model_len=1,
+            gpu_memory_utilization=0.5,
+            venv_python=str(fake_vllm),
+            log_path=tmp_path / "vllm.log",
+        ),
+    ):
+        raise AssertionError("vLLM was started")
+    assert time.monotonic() - began < 5 and calls == []
+
+
+def test_the_startup_timeout_default_of_the_command_is_the_constant(tmp_path, fake_vllm):
+    args = cli(tmp_path, fake_vllm)
+    at = args.index("--startup-timeout")
+    parsed = run_vllm.build_parser().parse_args(args[:at] + args[at + 2 :])
+    assert parsed.startup_timeout == run_vllm.VLLM_STARTUP_TIMEOUT_S == 900
+
+
+FAKE_HANG = textwrap.dedent(
+    """
+    import json, os, subprocess, sys, time
+
+    grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    with open(os.environ["FAKE_PIDFILE"], "w") as handle:
+        json.dump({"server": os.getpid(), "grandchild": grandchild.pid}, handle)
+    time.sleep(600)  # never answers /health: the runner is in its startup wait
+    """
+)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_during_the_startup_wait_stops_the_child_and_its_grandchild(
+    tmp_path, fake_vllm, sig
+):
+    (tmp_path / "fake_vllm.py").write_text(FAKE_HANG)  # the wrapper of the fixture runs this
+    driver = textwrap.dedent(
+        """
+        import sys
+        from bench import pins, run_ours, run_vllm
+
+        run_ours.tokenizer_encoder = lambda model: str.split
+        run_vllm.probe_venv = lambda venv_python: {
+            "vllm_version": pins.VLLM_VERSION, "torch": "2", "cuda": "12"
+        }
+        sys.exit(run_vllm.main(sys.argv[1:]))
+        """
+    )
+    (tmp_path / "driver.py").write_text(driver)
+    proc = subprocess.Popen(
+        [sys.executable, str(tmp_path / "driver.py"), *cli(tmp_path, fake_vllm)],
+        cwd=ROOT,
+        env=os.environ.copy(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        pidfile = tmp_path / "pids.json"
+        deadline = time.monotonic() + 60
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pidfile.exists(), "the stand-in child never started"
+        time.sleep(0.5)  # let the runner settle into its wait on /health
+        proc.send_signal(sig)
+        assert proc.wait(30) == 128 + sig
+        pids = json.loads(pidfile.read_text())
+        assert wait_gone(pids["server"]) and wait_gone(pids["grandchild"])
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
 # --- the shared stop path ------------------------------------------------------------------------------
 
 

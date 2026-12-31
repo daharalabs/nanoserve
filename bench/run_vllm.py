@@ -56,6 +56,7 @@ from bench.run_ours import (
     unwind_on_stop_signals,
     validate_settings,
 )
+from bench.sweep import result_file_name
 
 # vLLM's first start compiles the model and captures CUDA graphs, which takes far longer than
 # nanoserve's. 900 s is a chosen bound, not a measurement. The measured start time on the A100
@@ -202,6 +203,32 @@ def probe_venv(venv_python: str) -> dict[str, Any]:
         raise StampError(f"the vllm venv's probe printed {done.stdout!r}") from error
 
 
+# The ``env`` keys the runner measures; ``--env-json`` may not set them.
+MEASURED_ENV_KEYS = ("vllm", "torch", "torch_cuda")
+
+
+def check_vllm_version(venv_info: dict[str, Any]) -> None:
+    """``StampError`` unless the probed venv holds the pinned vLLM (checked before vLLM starts)."""
+    found = venv_info.get("vllm_version")
+    if found != pins.VLLM_VERSION:
+        raise StampError(
+            f"the vLLM venv has vllm {found!r}, the baseline is pinned to {pins.VLLM_VERSION}"
+        )
+
+
+def check_env_extra(env_extra: dict[str, Any] | None) -> None:
+    """``StampError`` when ``--env-json`` names a key the runner measures itself."""
+    for key in env_extra or {}:
+        if key in MEASURED_ENV_KEYS:
+            raise StampError(f"--env-json may not set {key!r}: the runner measures it")
+
+
+def check_port(port: int) -> None:
+    """``ValueError`` unless ``port`` is 1..65535 (the callers map ``--port 0`` to a free port)."""
+    if not 1 <= port <= 65535:
+        raise ValueError(f"port must be in 1..65535, got {port}")
+
+
 def build_stamp(
     *,
     log_text: str,
@@ -221,11 +248,7 @@ def build_stamp(
     ``env_extra`` (the Modal resources, the GPU name and driver; it cannot replace a key set here).
     A venv whose vLLM is not ``bench.pins.VLLM_VERSION`` raises ``StampError``.
     """
-    if venv_info.get("vllm_version") != pins.VLLM_VERSION:
-        raise StampError(
-            f"the vLLM venv has vllm {venv_info.get('vllm_version')!r}, "
-            f"the baseline is pinned to {pins.VLLM_VERSION}"
-        )
+    check_vllm_version(venv_info)
     info = parse_startup_log(log_text)
     engine = {
         "dtype": info.dtype,
@@ -243,10 +266,8 @@ def build_stamp(
         "torch": venv_info.get("torch"),
         "torch_cuda": venv_info.get("cuda"),
     }
-    for key, value in (env_extra or {}).items():
-        if key in env:
-            raise StampError(f"--env-json may not set {key!r}: the runner measures it")
-        env[key] = value
+    check_env_extra(env_extra)
+    env.update(env_extra or {})
     return {"engine": engine, "env": env}
 
 
@@ -282,14 +303,18 @@ def serve_vllm(
 ) -> Iterator[VllmServer]:
     """Start vLLM, wait for ``/health``, build its stamp and yield; stop its group on exit.
 
-    The venv's versions are read first, so a wrong or broken venv fails before a GPU is touched.
+    The venv's versions are read first, and a wrong or broken venv (any vllm but
+    ``bench.pins.VLLM_VERSION``) fails before anything is spawned, so no GPU time is spent on it.
     The stamp is built once ``/health`` answers; if the dtype cannot be read the block is never
-    entered and vLLM is stopped (``StampError``). A busy ``port`` raises ``ServerError`` before
-    anything starts. ``announce`` is called with a line of text when the process is running.
+    entered and vLLM is stopped (``StampError``). A ``port`` outside 1..65535 (0 is not a free
+    port here) raises ``ValueError`` and a busy one ``ServerError``, both before anything starts.
+    ``announce`` is called with a line of text when the process is running.
     """
+    check_port(port)
     if port_in_use(port):
         raise ServerError(f"port {port} on {HOST} is already in use; pick another or use --port 0")
     venv_info = probe_venv(venv_python)
+    check_vllm_version(venv_info)
     argv = vllm_argv(
         model_id,
         port,
@@ -391,11 +416,31 @@ def check_arguments(args: argparse.Namespace) -> dict[str, Any] | None:
         raise ValueError(
             f"--gpu-memory-utilization must be in (0, 1], got {args.gpu_memory_utilization:g}"
         )
+    if args.port:
+        try:
+            check_port(args.port)
+        except ValueError as error:
+            raise ValueError(f"--port: {error}") from error
+    env_extra = load_env_json(args.env_json)
+    check_env_extra(env_extra)
     shared = argparse.Namespace(
         **{**vars(args), "serve": None, "engine": "vllm", "stamp_json": None}
     )
     validate_settings(shared)
-    return load_env_json(args.env_json)
+    refuse_existing_result(args)
+    return env_extra
+
+
+def refuse_existing_result(args: argparse.Namespace) -> None:
+    """Refuse an existing results file now, not after the vLLM start (unless ``--overwrite``).
+
+    The name is the one ``run_sweep`` will use: the label is ``--model-label`` or, without it, the
+    model vLLM serves (``--serve``).
+    """
+    name = result_file_name("vllm", args.hardware, args.model_label or args.serve, args.workload)
+    target = args.out_dir / name
+    if target.exists() and not args.overwrite:
+        raise FileExistsError(f"{target} already exists; pass --overwrite to replace it")
 
 
 async def serve_and_run(args: argparse.Namespace, env_extra: dict[str, Any] | None) -> int:
