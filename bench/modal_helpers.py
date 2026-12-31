@@ -8,8 +8,13 @@ supplies the real callables.
 The $5 that Sourav approved for S11 (2026-12-30) is enforced here, not only in prose:
 
 * ``estimate_cost`` prices a run from Modal's rate card (``RATES``): GPU, CPU cores and memory;
-* ``Ledger`` is the append-only JSON record of what each run was estimated to cost;
-* ``assert_within_cap`` refuses a run whose estimate would take the ledger past the cap;
+* ``Ledger`` is the append-only JSON record of the spend. It belongs to the LOCAL side (the Mac that
+  launches the run, by an absolute path): a Modal container has a different filesystem, so the
+  container never reads or writes it. ``Ledger.reserve`` writes the plan's whole estimate BEFORE a
+  run is launched (``reserved_run`` does the sequence), so a run that is killed or hangs until its
+  own timeout still counts in full; the measured figure replaces the reservation only when the run
+  has come back;
+* ``assert_within_cap`` refuses a run whose estimate would take spent plus reserved past the cap;
 * ``timeout_seconds`` turns the remaining budget into the Modal function's timeout, so a function
   that hangs is killed before it spends more than is left.
 
@@ -19,11 +24,14 @@ is a cross-check (D8).
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import math
 import os
+import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -41,8 +49,9 @@ RATES: dict[str, float] = {
 
 # The total Sourav approved for S11 (2026-12-30: "5 dollar modal spend is approved").
 DEFAULT_CAP_USD = 5.0
-# The ledger file: under artifacts/, which git ignores, so no spend record is committed.
-DEFAULT_LEDGER_PATH = Path("artifacts") / "modal" / "ledger.json"
+# The ledger file, under artifacts/ of the repository (git ignores it, so no spend record is
+# committed): ``default_ledger_path(repo_root)``.
+LEDGER_RELATIVE_PATH = Path("artifacts") / "modal" / "ledger.json"
 
 
 class CapError(RuntimeError):
@@ -98,9 +107,13 @@ def timeout_seconds(remaining_usd: float, hourly_usd: float) -> int:
     """The longest a function may run at ``hourly_usd`` without spending more than ``remaining_usd``.
 
     Whole seconds, rounded down, so the spend at the timeout is at most the remainder. ``CapError``
-    when less than one second is affordable; ``ValueError`` for a NaN or a rate of 0 or less.
+    when nothing, or less than one second, is affordable (a remainder of 0 or less included);
+    ``ValueError`` for a NaN or infinite remainder or a rate of 0 or less.
     """
-    _finite_non_negative("remaining_usd", remaining_usd)
+    if not (isinstance(remaining_usd, int | float) and math.isfinite(remaining_usd)):
+        raise ValueError(f"remaining_usd must be a finite number, got {remaining_usd!r}")
+    if remaining_usd <= 0:
+        raise CapError(f"no budget left to run in (${remaining_usd:.4f} remaining)")
     if not (isinstance(hourly_usd, int | float) and math.isfinite(hourly_usd) and hourly_usd > 0):
         raise ValueError(f"hourly_usd must be a positive finite number, got {hourly_usd!r}")
     seconds = math.floor(remaining_usd * 3600.0 / hourly_usd)
@@ -113,61 +126,205 @@ def timeout_seconds(remaining_usd: float, hourly_usd: float) -> int:
 
 # --- the ledger ---------------------------------------------------------------------------------
 
+LEDGER_KINDS = ("spent", "reserved", "measured")
+
+
+def default_ledger_path(repo_root: Path | str) -> Path:
+    """``<repo_root>/artifacts/modal/ledger.json``; ``repo_root`` must be absolute."""
+    root = Path(repo_root)
+    if not root.is_absolute():
+        raise ValueError(
+            f"the ledger belongs to the local side: repo_root must be absolute, got {root}"
+        )
+    return root / LEDGER_RELATIVE_PATH
+
 
 @dataclass(frozen=True)
 class LedgerEntry:
+    """``kind`` is ``spent`` (a plain cost), ``reserved`` (the estimate of a run that was
+    launched, counted in full) or ``measured`` (the figure that replaces that run's reservation)."""
+
     label: str
     wall_seconds: float
     estimated_usd: float
+    kind: str = "spent"
+
+
+def _check_entry(label: object, wall_seconds: object, estimated_usd: object, kind: object) -> None:
+    if not label or not isinstance(label, str):
+        raise ValueError("a ledger entry needs a non-empty label")
+    if kind not in LEDGER_KINDS:
+        raise ValueError(f"ledger entry kind must be one of {LEDGER_KINDS}, got {kind!r}")
+    for name, value in (("wall_seconds", wall_seconds), ("estimated_usd", estimated_usd)):
+        if not (isinstance(value, int | float) and math.isfinite(value) and value >= 0):
+            raise ValueError(f"ledger entry {name} must be finite and 0 or more, got {value!r}")
+
+
+def _total(entries: Sequence[LedgerEntry]) -> float:
+    """What the entries add up to: a reservation counts in full until its label has a measured
+    entry, which replaces it (both stay in the file)."""
+    measured = {e.label: e.estimated_usd for e in entries if e.kind == "measured"}
+    reserved = {e.label for e in entries if e.kind == "reserved"}
+    figures = [e.estimated_usd for e in entries if e.kind == "spent"]
+    figures += [measured.get(e.label, e.estimated_usd) for e in entries if e.kind == "reserved"]
+    figures += [usd for label, usd in measured.items() if label not in reserved]
+    return math.fsum(figures)
 
 
 class Ledger:
-    """What each run was estimated to cost: a JSON file the caller names, append-only.
+    """The spend record: a JSON file of append-only entries, one object per local launcher.
 
-    The file is ``{"entries": [{"label", "wall_seconds", "estimated_usd"}, ...]}``. ``append``
-    writes the whole file through a temporary file and a rename, so a crash leaves the old or the
-    new ledger, never half of one; no entry is ever changed or removed. A file that does not parse
-    raises ``LedgerError``.
+    LOCAL SIDE ONLY. ``path`` must be absolute (a relative path would name a different file in a
+    Modal container, where ``spent()`` would read 0 and the cap would mean nothing); the container
+    never receives a ``Ledger``, ``orchestrate`` takes the spend as a number.
+
+    The file is ``{"entries": [{"label", "wall_seconds", "estimated_usd", "kind"}, ...]}``.
+    Every write takes an exclusive ``flock`` on ``<path>.lock``, reads the file, appends, writes a
+    uniquely named temporary file next to it and renames it over the ledger, so two writers (threads
+    or processes) never lose an entry or share a temporary file, and a crash leaves the old or the
+    new ledger. Entries are never changed or removed. A file that does not parse, or holds a
+    negative, NaN or infinite figure, raises ``LedgerError`` (never read as a smaller spend).
     """
 
-    def __init__(self, path: Path | str = DEFAULT_LEDGER_PATH) -> None:
+    def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
+        if not self.path.is_absolute():
+            raise ValueError(
+                f"the ledger belongs to the local side and needs an absolute path, got {self.path}"
+            )
 
-    def entries(self) -> list[LedgerEntry]:
+    # reading
+
+    def _read(self) -> list[LedgerEntry]:
         if not self.path.exists():
             return []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return [
-                LedgerEntry(str(e["label"]), float(e["wall_seconds"]), float(e["estimated_usd"]))
-                for e in data["entries"]
+            raw = data["entries"]
+            entries = [
+                LedgerEntry(
+                    e["label"], float(e["wall_seconds"]), float(e["estimated_usd"]), e["kind"]
+                )
+                for e in raw
             ]
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise LedgerError(f"{self.path} is not a readable ledger: {error!r}") from error
+        for e in entries:
+            try:
+                _check_entry(e.label, e.wall_seconds, e.estimated_usd, e.kind)
+            except ValueError as error:
+                raise LedgerError(f"{self.path} holds a bad entry: {error}") from error
+        return entries
+
+    def entries(self) -> list[LedgerEntry]:
+        return self._read()
 
     def spent(self) -> float:
-        return math.fsum(e.estimated_usd for e in self.entries())
+        """Spent plus reserved: a reservation counts until it is settled."""
+        return _total(self._read())
 
     def remaining(self, cap: float = DEFAULT_CAP_USD) -> float:
         return cap - self.spent()
 
-    def append(self, label: str, wall_seconds: float, estimated_usd: float) -> None:
-        if not label or not isinstance(label, str):
-            raise ValueError("a ledger entry needs a non-empty label")
-        for name, value in (("wall_seconds", wall_seconds), ("estimated_usd", estimated_usd)):
-            if not (math.isfinite(value) and value >= 0):
-                raise ValueError(f"ledger entry {name} must be finite and 0 or more, got {value!r}")
-        existing = [
-            {"label": e.label, "wall_seconds": e.wall_seconds, "estimated_usd": e.estimated_usd}
-            for e in self.entries()
-        ]
-        existing.append(
-            {"label": label, "wall_seconds": wall_seconds, "estimated_usd": estimated_usd}
-        )
+    # writing
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(json.dumps({"entries": existing}, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, self.path)
+        with open(self.path.with_name(self.path.name + ".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _write(self, entries: Sequence[LedgerEntry]) -> None:
+        document = {
+            "entries": [
+                {
+                    "label": e.label,
+                    "wall_seconds": e.wall_seconds,
+                    "estimated_usd": e.estimated_usd,
+                    "kind": e.kind,
+                }
+                for e in entries
+            ]
+        }
+        handle, temporary = tempfile.mkstemp(
+            dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(json.dumps(document, indent=2) + "\n")
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temporary, self.path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+
+    def _add(
+        self,
+        entry: LedgerEntry,
+        check: Callable[[list[LedgerEntry]], None] | None = None,
+    ) -> None:
+        _check_entry(entry.label, entry.wall_seconds, entry.estimated_usd, entry.kind)
+        with self._locked():
+            entries = self._read()
+            if check is not None:
+                check(entries)
+            self._write([*entries, entry])
+
+    def append(self, label: str, wall_seconds: float, estimated_usd: float) -> None:
+        """Add a plain cost (kind ``spent``)."""
+        self._add(LedgerEntry(label, wall_seconds, estimated_usd, "spent"))
+
+    def reserve(self, label: str, estimated_usd: float, cap: float = DEFAULT_CAP_USD) -> None:
+        """Write a reservation of ``estimated_usd`` for the run ``label``, if spent plus reserved
+        plus this fits the cap (``CapError`` and nothing written otherwise). The check and the
+        write are one step under the lock, so two launchers cannot both pass.
+
+        Call it BEFORE the run is launched. The reservation counts in full until ``settle``."""
+
+        def check(entries: list[LedgerEntry]) -> None:
+            if any(e.label == label and e.kind == "reserved" for e in entries):
+                raise ValueError(f"{label!r} is already reserved")
+            assert_within_cap(_total(entries), estimated_usd, cap)
+
+        self._add(LedgerEntry(label, 0.0, estimated_usd, "reserved"), check)
+
+    def settle(self, label: str, wall_seconds: float, measured_usd: float) -> None:
+        """Record the measured cost of the reserved run ``label``; it replaces the reservation in
+        ``spent()`` (the reservation entry stays in the file). Once per reservation."""
+
+        def check(entries: list[LedgerEntry]) -> None:
+            if not any(e.label == label and e.kind == "reserved" for e in entries):
+                raise ValueError(f"no reservation for {label!r}")
+            if any(e.label == label and e.kind == "measured" for e in entries):
+                raise ValueError(f"{label!r} is already settled")
+
+        self._add(LedgerEntry(label, wall_seconds, measured_usd, "measured"), check)
+
+
+def reserved_run(
+    ledger: Ledger,
+    plan: SweepPlan,
+    label: str,
+    launch: Callable[[], RunOutcome],
+    cap: float = DEFAULT_CAP_USD,
+) -> RunOutcome:
+    """The local entrypoint's sequence: reserve the plan's estimate (``CapError`` before anything is
+    launched when it does not fit), call ``launch`` (the Modal call, returning the ``RunOutcome``),
+    then settle the reservation with the outcome's measured cost.
+
+    If ``launch`` raises, for any reason (a killed run, a cancelled call, a crash), nothing is
+    settled: the reservation stays and counts in full, so the next launch sees it.
+    """
+    ledger.reserve(label, plan.estimate_usd, cap)
+    outcome = launch()
+    ledger.settle(label, outcome.wall_seconds, outcome.estimated_usd)
+    return outcome
 
 
 # --- the GPU check ------------------------------------------------------------------------------
@@ -504,19 +661,38 @@ class EngineOutcome:
     wall_seconds: float
 
 
+@dataclass(frozen=True)
+class Stage:
+    """The wall time of one stage of a visit and its estimated cost (``estimate_cost``)."""
+
+    label: str  # "<kind>:preflight", "<kind>:nanoserve" (stop and wait included), "<kind>:vllm"
+    wall_seconds: float
+    estimated_usd: float
+
+
 @dataclass
 class RunOutcome:
     """What a visit did. ``errors`` lists everything that went wrong, in order; ``ok`` is true only
-    when both engines ran to the end with nothing wrong."""
+    when both engines ran to the end with nothing wrong. ``stages`` are the measured costs the
+    local side settles its reservation with (``estimated_usd``)."""
 
     plan_kind: str
     gpu: GpuInfo
     engines: dict[str, EngineOutcome] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    stages: list[Stage] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.errors and list(self.engines) == list(ENGINES)
+
+    @property
+    def estimated_usd(self) -> float:
+        return math.fsum(stage.estimated_usd for stage in self.stages)
+
+    @property
+    def wall_seconds(self) -> float:
+        return math.fsum(stage.wall_seconds for stage in self.stages)
 
 
 def _describe(error: BaseException) -> str:
@@ -528,9 +704,10 @@ def orchestrate(
     runners: Runners,
     gpu_probe: Callable[[], str],
     mem_probe: Callable[[], float],
-    ledger: Ledger,
+    spent_usd: float,
     cap: float = DEFAULT_CAP_USD,
     *,
+    on_stage: Callable[[Stage], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     free_bound_mib: float = FREE_BOUND_MIB,
@@ -539,26 +716,35 @@ def orchestrate(
 ) -> RunOutcome:
     """Run nanoserve, free the GPU, run vLLM; every step is checked and every result persisted.
 
-    1. ``assert_within_cap(ledger.spent(), plan.estimate_usd, cap)``: a refused run starts nothing
+    ``spent_usd`` is what the local side has spent or reserved BEFORE this run (its own
+    reservation not included; ``Ledger.spent()`` read before ``reserve``): this function never
+    sees a ledger, because it may run inside a Modal container. ``on_stage`` is called with each
+    stage as it ends; the stages are also in ``RunOutcome.stages``.
+
+    1. ``assert_within_cap(spent_usd, plan.estimate_usd, cap)``: a refused run starts nothing
        (``CapError``, not even the GPU probe).
     2. ``gpu_probe()`` is the text of the ``nvidia-smi`` query; ``require_a100_40gb`` runs on it
-       BEFORE any runner call (``WrongGpuError`` or ``ValueError`` propagate; the preflight's wall
-       time is in the ledger either way).
-    3. nanoserve runs, then ``persist``, then ``stop_nanoserve``. An exception from the engine is
-       recorded in the outcome, not raised, and vLLM is not started after it (a pair without its
-       first engine is not worth the GPU time).
-    4. The wait: poll ``mem_probe`` (MiB of GPU memory used) and ``nanoserve_alive`` until the
-       memory is at or below ``free_bound_mib`` and the group is dead; after ``free_timeout_s`` the
-       run is aborted before vLLM, with the first engine's results already persisted.
+       BEFORE any runner call (``WrongGpuError`` or ``ValueError`` propagate; the preflight's
+       stage is still reported to ``on_stage``).
+    3. nanoserve runs, then ``persist("nanoserve")``, then ``stop_nanoserve()``; the persist and
+       the stop run on ANY exit, a ``KeyboardInterrupt`` or a cancellation included (which then
+       propagates). An ``Exception`` from the engine is recorded in the outcome, not raised, and
+       vLLM is not started after it (a pair without its first engine is not worth the GPU time).
+    4. The wait, after a failed nanoserve too: poll ``mem_probe`` (MiB of GPU memory used) and
+       ``nanoserve_alive`` until the memory is at or below ``free_bound_mib`` and the group is dead.
+       A group still alive, or memory still used, after ``free_timeout_s`` is recorded in the
+       outcome and vLLM is not started; a probe that raises is recorded the same way.
     5. vLLM starts only if the plan's time is not used up and ``assert_within_cap`` allows the
-       time left; it runs and is persisted like nanoserve.
+       time left on top of ``spent_usd`` and this run's stages so far; it runs and is persisted
+       like nanoserve.
 
-    Each stage's wall time is added to the ledger at its end, priced by ``estimate_cost``
-    (``<kind>:preflight``, ``<kind>:nanoserve`` which includes the stop and the wait,
-    ``<kind>:vllm``).
+    A failure of ``persist`` (after a point or after an engine) is recorded in ``errors``, never
+    attributed to the engine and never aborts the sweep. Each stage's wall time is priced by
+    ``estimate_cost``.
     """
-    assert_within_cap(ledger.spent(), plan.estimate_usd, cap)
+    assert_within_cap(spent_usd, plan.estimate_usd, cap)
     started = last = clock()
+    stages: list[Stage] = []
 
     def mark(stage: str) -> None:
         nonlocal last
@@ -566,7 +752,9 @@ def orchestrate(
         wall = max(0.0, now - last)
         last = now
         cost = estimate_cost(wall / 60, gpu=True, cpu_cores=plan.cpu, memory_gib=plan.memory_gib)
-        ledger.append(f"{plan.kind}:{stage}", wall, cost)
+        stages.append(Stage(f"{plan.kind}:{stage}", wall, cost))
+        if on_stage is not None:
+            on_stage(stages[-1])
 
     try:
         gpu = parse_gpu_report(gpu_probe())
@@ -574,23 +762,33 @@ def orchestrate(
     finally:
         mark("preflight")
 
-    outcome = RunOutcome(plan_kind=plan.kind, gpu=gpu)
-    sweeps = [Sweep(w.name, tuple(sweep_args(plan, w.name))) for w in plan.workloads]
+    outcome = RunOutcome(plan_kind=plan.kind, gpu=gpu, stages=stages)
+    sweeps = [
+        Sweep(
+            w.name,
+            tuple(sweep_args(plan, w.name)),
+        )
+        for w in plan.workloads
+    ]
+
+    def persist(label: str, what: str) -> None:
+        try:
+            runners.persist(label)
+        except Exception as caught:  # noqa: BLE001 - recorded; the run goes on
+            outcome.errors.append(f"persist after {what} failed: {_describe(caught)}")
 
     def run_engine(engine: Engine, run: Callable[[Sequence[Sweep], OnPoint], None]) -> bool:
         def on_point(point: Mapping[str, Any]) -> None:
-            runners.persist(f"{engine}:point")
+            persist(f"{engine}:point", f"a point of {engine}")
 
         began = clock()
         error: str | None = None
         try:
             run(sweeps, on_point)
-        except Exception as caught:  # noqa: BLE001 - any failure is recorded; the run still returns
+        except Exception as caught:  # noqa: BLE001 - recorded; the run still returns
             error = _describe(caught)
-        try:
-            runners.persist(engine)
-        except Exception as caught:  # noqa: BLE001
-            outcome.errors.append(f"persist after {engine} failed: {_describe(caught)}")
+        finally:  # also for a BaseException, which then propagates: what exists is kept
+            persist(engine, engine)
         outcome.engines[engine] = EngineOutcome(
             engine, error is None, error, max(0.0, clock() - began)
         )
@@ -602,8 +800,11 @@ def orchestrate(
         """None when the GPU is free and the group dead; else why not."""
         deadline = clock() + free_timeout_s
         while True:
-            used = mem_probe()
-            alive = runners.nanoserve_alive()
+            try:
+                used = mem_probe()
+                alive = runners.nanoserve_alive()
+            except Exception as caught:  # noqa: BLE001 - e.g. nvidia-smi missing
+                return f"checking the GPU failed: {_describe(caught)}"
             if used <= free_bound_mib and not alive:
                 return None
             if clock() >= deadline:
@@ -616,16 +817,20 @@ def orchestrate(
             sleep(free_poll_s)
 
     try:
-        nanoserve_ok = run_engine("nanoserve", runners.run_nanoserve)
         try:
-            runners.stop_nanoserve()
-        except Exception as caught:  # noqa: BLE001
-            outcome.errors.append(f"stopping nanoserve failed: {_describe(caught)}")
-        if not nanoserve_ok:
-            return outcome
+            nanoserve_ok = run_engine("nanoserve", runners.run_nanoserve)
+        finally:  # on any exit the server is stopped
+            try:
+                runners.stop_nanoserve()
+            except Exception as caught:  # noqa: BLE001
+                outcome.errors.append(f"stopping nanoserve failed: {_describe(caught)}")
         not_freed = wait_for_free_gpu()
     finally:
         mark("nanoserve")
+    if not nanoserve_ok:
+        if not_freed is not None:
+            outcome.errors.append(not_freed)
+        return outcome
     if not_freed is not None:
         outcome.errors.append(not_freed + "; vLLM was not started")
         return outcome
@@ -638,7 +843,7 @@ def orchestrate(
         return outcome
     try:
         assert_within_cap(
-            ledger.spent(),
+            spent_usd + outcome.estimated_usd,
             estimate_cost(time_left / 60, gpu=True, cpu_cores=plan.cpu, memory_gib=plan.memory_gib),
             cap,
         )

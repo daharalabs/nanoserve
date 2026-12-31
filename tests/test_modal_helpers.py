@@ -9,11 +9,13 @@ the Modal app that calls them is Task 6.
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import math
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -125,9 +127,18 @@ def test_timeout_seconds_uses_the_remainder():
     assert mh.timeout_seconds(0.5, 2.0) < mh.timeout_seconds(1.0, 2.0)
 
 
+@pytest.mark.parametrize("remaining", [0.0, -0.5, -1e-9, -4.0])
+def test_timeout_seconds_with_no_budget_left_is_a_cap_error(remaining):
+    with pytest.raises(mh.CapError):  # not a ValueError: a caller catches CapError for "no budget"
+        mh.timeout_seconds(remaining, 2.8)
+    plan = mh.sweep_plan("dry")
+    with pytest.raises(mh.CapError):
+        mh.plan_timeout_seconds(plan, remaining)
+
+
 @pytest.mark.parametrize(
     ("remaining", "hourly"),
-    [(0.0, 2.0), (-1.0, 2.0), (1.0, 0.0), (1.0, -2.0), (math.nan, 2.0), (1.0, math.nan)],
+    [(1.0, 0.0), (1.0, -2.0), (math.nan, 2.0), (1.0, math.nan), (math.inf, 2.0)],
 )
 def test_timeout_seconds_refuses_a_budget_it_cannot_honour(remaining, hourly):
     with pytest.raises((mh.CapError, ValueError)):  # either is an acceptable refusal
@@ -161,8 +172,19 @@ def test_the_function_timeout_follows_the_remainder_when_it_is_the_tighter_bound
 # --- the ledger -----------------------------------------------------------------------------------
 
 
-def test_the_default_ledger_is_under_artifacts_modal():
-    assert mh.DEFAULT_LEDGER_PATH.parts[:2] == ("artifacts", "modal")
+def test_the_ledger_is_a_local_object_and_wants_an_absolute_path(tmp_path):
+    with pytest.raises(ValueError, match="absolute"):
+        mh.Ledger(Path("artifacts/modal/ledger.json"))
+    with pytest.raises(ValueError, match="absolute"):
+        mh.Ledger("ledger.json")
+    mh.Ledger(tmp_path / "ledger.json")
+
+
+def test_the_default_ledger_path_is_under_artifacts_modal_of_the_given_root(tmp_path):
+    path = mh.default_ledger_path(tmp_path)
+    assert path == tmp_path / "artifacts" / "modal" / "ledger.json"
+    with pytest.raises(ValueError, match="absolute"):
+        mh.default_ledger_path(Path("relative"))
 
 
 def test_a_new_ledger_has_spent_nothing(tmp_path):
@@ -188,17 +210,18 @@ def test_the_ledger_survives_a_new_object_on_the_same_file(tmp_path):
     assert mh.Ledger(path).spent() == pytest.approx(1.25)
 
 
-def test_the_ledger_file_is_json_with_the_three_fields_and_only_grows(tmp_path):
+def test_the_ledger_file_is_json_with_its_fields_and_only_grows(tmp_path):
     path = tmp_path / "ledger.json"
     ledger = mh.Ledger(path)
     ledger.append("one", 1.0, 0.1)
-    first = json.loads(path.read_text())
-    ledger.append("two", 2.0, 0.2)
-    second = json.loads(path.read_text())
-    entries = second["entries"] if isinstance(second, dict) else second
-    before = first["entries"] if isinstance(first, dict) else first
+    before = json.loads(path.read_text())["entries"]
+    ledger.reserve("two", 0.2)
+    ledger.settle("two", 2.0, 0.15)
+    entries = json.loads(path.read_text())["entries"]
     assert entries[: len(before)] == before  # earlier entries are never rewritten
-    assert set(entries[0]) == {"label", "wall_seconds", "estimated_usd"}
+    assert len(entries) == 3  # a reservation is not edited into its measurement: both stay
+    assert set(entries[0]) == {"label", "wall_seconds", "estimated_usd", "kind"}
+    assert [e["kind"] for e in entries] == ["spent", "reserved", "measured"]
 
 
 def test_a_damaged_ledger_is_an_error_not_a_zero(tmp_path):
@@ -209,6 +232,25 @@ def test_a_damaged_ledger_is_an_error_not_a_zero(tmp_path):
     path.write_text(json.dumps({"entries": [{"label": "x", "wall_seconds": 1.0}]}))
     with pytest.raises(mh.LedgerError):
         mh.Ledger(path).spent()
+
+
+@pytest.mark.parametrize("usd", [-4.0, math.nan, math.inf])
+@pytest.mark.parametrize("field", ["estimated_usd", "wall_seconds"])
+def test_a_hand_edited_negative_or_non_finite_entry_is_refused_on_read(tmp_path, field, usd):
+    path = tmp_path / "ledger.json"
+    entry = {"label": "x", "wall_seconds": 1.0, "estimated_usd": 1.0, "kind": "spent"}
+    entry[field] = usd
+    path.write_text(json.dumps({"entries": [entry]}))  # json.dumps writes NaN and Infinity
+    with pytest.raises(mh.LedgerError, match="entry"):
+        mh.Ledger(path).spent()
+
+
+def test_an_entry_of_an_unknown_kind_is_refused_on_read(tmp_path):
+    path = tmp_path / "ledger.json"
+    entry = {"label": "x", "wall_seconds": 1.0, "estimated_usd": 1.0, "kind": "refund"}
+    path.write_text(json.dumps({"entries": [entry]}))
+    with pytest.raises(mh.LedgerError):
+        mh.Ledger(path).entries()
 
 
 @pytest.mark.parametrize(
@@ -233,6 +275,165 @@ def test_the_remaining_budget_is_the_cap_less_the_spend(tmp_path):
     ledger.append("a", 1.0, 1.25)
     assert ledger.remaining() == pytest.approx(3.75)
     assert ledger.remaining(cap=2.0) == pytest.approx(0.75)
+
+
+# --- reservations: the cap holds for a run that is killed, and for two at once ----------------
+
+
+def test_a_reservation_counts_in_full_until_it_is_settled(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.94)
+    assert ledger.spent() == pytest.approx(
+        0.94
+    )  # the run has not come back: it may have cost it all
+    ledger.settle("visit-a", 600.0, 0.50)
+    assert ledger.spent() == pytest.approx(0.50)  # replaced by the measured figure, not added to it
+    assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]  # and never dropped
+
+
+def test_a_measurement_above_its_reservation_replaces_it_too(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.5)
+    ledger.settle("visit-a", 900.0, 0.75)  # the real cost wins, in both directions
+    assert ledger.spent() == pytest.approx(0.75)
+
+
+def test_reserve_checks_the_cap_against_spent_and_reserved(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.append("spent", 1.0, 1.0)
+    ledger.reserve("a", 2.0)
+    ledger.reserve("b", 2.0)  # 5.0: exactly the cap
+    with pytest.raises(mh.CapError):
+        ledger.reserve("c", 0.01)
+    assert [e.label for e in ledger.entries()] == ["spent", "a", "b"]  # a refusal writes nothing
+
+
+def test_reserve_takes_the_cap_as_a_parameter(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("a", 1.0, cap=1.5)
+    with pytest.raises(mh.CapError):
+        ledger.reserve("b", 1.0, cap=1.5)
+
+
+def test_a_label_is_reserved_once_and_settled_once_and_only_after_a_reservation(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    with pytest.raises(ValueError, match="no reservation"):
+        ledger.settle("ghost", 1.0, 0.1)
+    ledger.reserve("a", 1.0)
+    with pytest.raises(ValueError, match="already reserved"):
+        ledger.reserve("a", 1.0)
+    ledger.settle("a", 1.0, 0.5)
+    with pytest.raises(ValueError, match="already settled"):
+        ledger.settle("a", 1.0, 0.4)
+    assert ledger.spent() == pytest.approx(0.5)
+
+
+def test_eighty_appends_from_four_threads_are_all_kept(tmp_path):
+    ledger_path = tmp_path / "ledger.json"
+    errors = []
+
+    def worker(number):
+        ledger = mh.Ledger(ledger_path)  # each thread its own object, as each process would
+        try:
+            for i in range(20):
+                ledger.append(f"t{number}-{i}", 1.0, 0.01)
+        except Exception as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    entries = mh.Ledger(ledger_path).entries()
+    assert len(entries) == 80
+    assert len({e.label for e in entries}) == 80
+    assert mh.Ledger(ledger_path).spent() == pytest.approx(0.8)
+    assert not list(tmp_path.glob("*.tmp*")) and not list(tmp_path.glob("ledger.json.*.tmp"))
+
+
+def test_concurrent_reservations_never_pass_the_cap(tmp_path):
+    ledger_path = tmp_path / "ledger.json"
+    results = []
+
+    def worker(number):
+        try:
+            mh.Ledger(ledger_path).reserve(f"r{number}", 1.5, cap=5.0)
+            results.append("ok")
+        except mh.CapError:
+            results.append("refused")
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count("ok") == 3  # 3 * 1.5 = 4.5; a fourth would make 6.0
+    assert results.count("refused") == 5
+    assert mh.Ledger(ledger_path).spent() == pytest.approx(4.5)
+
+
+def fake_outcome(plan, usd):
+    gpu = mh.parse_gpu_report(A100_LINE)
+    outcome = mh.RunOutcome(plan_kind=plan.kind, gpu=gpu)
+    outcome.stages.append(mh.Stage(f"{plan.kind}:nanoserve", 60.0, usd))
+    return outcome
+
+
+def test_reserved_run_reserves_before_it_launches_and_settles_after(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = mh.sweep_plan("dry")
+    seen = []
+
+    def launch():
+        seen.append(ledger.spent())  # what a second launcher would see while this one runs
+        return fake_outcome(plan, 0.4)
+
+    outcome = mh.reserved_run(ledger, plan, "dry-1", launch)
+    assert seen == [pytest.approx(plan.estimate_usd)]
+    assert outcome.estimated_usd == pytest.approx(0.4)
+    assert ledger.spent() == pytest.approx(0.4)
+    assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt(), SystemExit(3), RuntimeError("killed")])
+def test_a_run_that_dies_keeps_its_reservation(tmp_path, failure):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = mh.sweep_plan("reported")
+
+    def launch():
+        raise failure
+
+    with pytest.raises(type(failure)):
+        mh.reserved_run(ledger, plan, "reported-1", launch)
+    assert ledger.spent() == pytest.approx(plan.estimate_usd)  # a killed run still counts in full
+    assert [e.kind for e in ledger.entries()] == ["reserved"]
+
+
+def test_a_second_launch_after_a_killed_run_is_refused_when_the_reservations_pass_the_cap(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = mh.sweep_plan("reported")  # 2.82 USD each: two do not fit in 5
+    launched = []
+
+    def dies():
+        launched.append("first")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        mh.reserved_run(ledger, plan, "reported-1", dies)
+    with pytest.raises(mh.CapError):
+        mh.reserved_run(ledger, plan, "reported-2", lambda: launched.append("second"))
+    assert launched == ["first"]  # the second run was never launched
+    assert [e.label for e in ledger.entries()] == ["reported-1"]
+
+
+def test_a_settled_run_frees_the_rest_of_its_reservation_for_the_next(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = mh.sweep_plan("reported")
+    mh.reserved_run(ledger, plan, "reported-1", lambda: fake_outcome(plan, 1.0))
+    mh.reserved_run(ledger, plan, "reported-2", lambda: fake_outcome(plan, 1.0))
+    assert ledger.spent() == pytest.approx(2.0)
 
 
 # --- the GPU report and the check -----------------------------------------------------------------
@@ -473,6 +674,11 @@ class World:
         points=(),
         nanoserve_seconds=0.0,
         stop_error=None,
+        spent_usd=0.0,
+        mem_error=None,
+        alive_error=None,
+        point_persist_error=None,
+        engine_persist_error=None,
     ):
         self.events: list[tuple] = []
         self.now = 1000.0
@@ -484,14 +690,26 @@ class World:
         self.stop_error = stop_error
         self.mem_calls = self.alive_calls = 0
         self.sweeps = {}
-        self.ledger = mh.Ledger(tmp_path / "ledger.json")
+        self.spent_usd = spent_usd
+        self.mem_error, self.alive_error = mem_error, alive_error
+        self.point_persist_error, self.engine_persist_error = (
+            point_persist_error,
+            engine_persist_error,
+        )
+        self.stages: list[mh.Stage] = []
         self.runners = mh.Runners(
             run_nanoserve=lambda sweeps, on_point: self._run("nanoserve", sweeps, on_point),
             stop_nanoserve=self._stop,
             nanoserve_alive=self._alive,
             run_vllm=lambda sweeps, on_point: self._run("vllm", sweeps, on_point),
-            persist=lambda label: self.events.append(("persist", label)),
+            persist=self._persist,
         )
+
+    def _persist(self, label):
+        self.events.append(("persist", label))
+        error = self.point_persist_error if label.endswith(":point") else self.engine_persist_error
+        if error:
+            raise error
 
     def clock(self):
         return self.now
@@ -506,12 +724,16 @@ class World:
 
     def mem_probe(self):
         self.events.append(("mem_probe",))
+        if self.mem_error:
+            raise self.mem_error
         value = self.mem[min(self.mem_calls, len(self.mem) - 1)]
         self.mem_calls += 1
         return value
 
     def _alive(self):
         self.events.append(("alive",))
+        if self.alive_error:
+            raise self.alive_error
         value = self.alive[min(self.alive_calls, len(self.alive) - 1)]
         self.alive_calls += 1
         return value
@@ -538,7 +760,8 @@ class World:
             self.runners,
             self.gpu_probe,
             self.mem_probe,
-            self.ledger,
+            self.spent_usd,
+            on_stage=self.stages.append,
             clock=self.clock,
             sleep=self.sleep,
             **kwargs,
@@ -574,11 +797,11 @@ def test_an_unreadable_gpu_report_also_stops_before_the_first_runner_call(tmp_pa
     assert world.names() == ["gpu_probe"]
 
 
-def test_the_preflight_time_is_in_the_ledger_even_when_the_gpu_is_wrong(tmp_path):
+def test_the_preflight_stage_is_reported_even_when_the_gpu_is_wrong(tmp_path):
     world = World(tmp_path, gpu_line=A100_80_LINE)
     with pytest.raises(mh.WrongGpuError):
         world.run()
-    assert [e.label for e in world.ledger.entries()] == ["dry:preflight"]
+    assert [stage.label for stage in world.stages] == ["dry:preflight"]
 
 
 def test_both_engines_receive_the_same_sweeps_built_once(tmp_path):
@@ -693,32 +916,42 @@ def test_the_wait_and_bound_are_stated():
 
 
 def test_the_cap_is_checked_before_anything_starts(tmp_path):
-    world = World(tmp_path)
-    world.ledger.append("earlier", 1.0, 4.9)
+    world = World(
+        tmp_path, spent_usd=4.9
+    )  # spent and reserved by earlier runs, as the caller sums it
     with pytest.raises(mh.CapError):
         world.run()
     assert world.names() == []  # not even the GPU probe: nothing is billed for a refused run
-    assert len(world.ledger.entries()) == 1
+    assert world.stages == []
 
 
-def test_a_run_that_fits_is_started_and_is_added_to_the_ledger(tmp_path):
-    world = World(tmp_path, nanoserve_seconds=120.0)
-    world.ledger.append("earlier", 1.0, 1.0)
-    world.run()
-    labels = [e.label for e in world.ledger.entries()]
-    assert labels == ["earlier", "dry:preflight", "dry:nanoserve", "dry:vllm"]
-    assert world.ledger.entries()[2].wall_seconds >= 120.0
+def test_a_run_that_fits_reports_its_stages_priced_by_the_estimate(tmp_path):
+    world = World(tmp_path, nanoserve_seconds=120.0, spent_usd=1.0)
+    outcome = world.run()
     plan = mh.sweep_plan("dry")
+    assert [s.label for s in outcome.stages] == ["dry:preflight", "dry:nanoserve", "dry:vllm"]
+    assert outcome.stages == world.stages  # the callback saw the same stages
+    nano = outcome.stages[1]
+    assert nano.wall_seconds >= 120.0
     expected = mh.estimate_cost(
-        world.ledger.entries()[2].wall_seconds / 60, gpu=True, cpu_cores=plan.cpu, memory_gib=32
+        nano.wall_seconds / 60, gpu=True, cpu_cores=plan.cpu, memory_gib=plan.memory_gib
     )
-    assert world.ledger.entries()[2].estimated_usd == pytest.approx(expected)
+    assert nano.estimated_usd == pytest.approx(expected)
+    assert outcome.estimated_usd == pytest.approx(sum(s.estimated_usd for s in outcome.stages))
+    assert outcome.wall_seconds == pytest.approx(sum(s.wall_seconds for s in outcome.stages))
 
 
-def test_a_failed_engine_is_in_the_ledger_too(tmp_path):
+def test_a_failed_engine_is_in_the_stages_too(tmp_path):
     world = World(tmp_path, fail_nanoserve=RuntimeError("boom"), nanoserve_seconds=30.0)
-    world.run()
-    assert "dry:nanoserve" in [e.label for e in world.ledger.entries()]
+    outcome = world.run()
+    assert "dry:nanoserve" in [s.label for s in outcome.stages]
+
+
+def test_the_orchestration_does_not_touch_a_ledger_file(tmp_path, monkeypatch):
+    # the container never reads a ledger: the caller passes what was spent and settles afterwards
+    monkeypatch.chdir(tmp_path)
+    World(tmp_path).run()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_vllm_is_not_started_when_the_plans_time_is_used_up(tmp_path):
@@ -732,10 +965,14 @@ def test_vllm_is_not_started_when_the_plans_time_is_used_up(tmp_path):
 
 def test_the_total_spend_of_a_run_stays_inside_the_cap(tmp_path):
     plan = mh.sweep_plan("reported")
-    world = World(tmp_path, nanoserve_seconds=plan.max_minutes * 60 / 2)
-    world.ledger.append("earlier", 1.0, 5.0 - plan.estimate_usd)
-    world.run(plan)
-    assert world.ledger.spent() <= 5.0 + 1e-9
+    world = World(
+        tmp_path, nanoserve_seconds=plan.max_minutes * 60 / 2, spent_usd=5.0 - plan.estimate_usd
+    )
+    outcome = world.run(
+        plan
+    )  # the plan fits the cap exactly: the vLLM check must not trip on rounding
+    assert outcome.ok
+    assert world.spent_usd + outcome.estimated_usd <= 5.0 + 1e-9
 
 
 def test_the_cap_argument_is_honoured(tmp_path):
@@ -747,6 +984,100 @@ def test_the_cap_argument_is_honoured(tmp_path):
 
 def test_the_run_outcome_names_the_plan(tmp_path):
     assert World(tmp_path).run().plan_kind == "dry"
+
+
+# --- every way out of a run stops nanoserve and keeps what exists ---------------------------------
+
+
+@pytest.mark.parametrize("exit_", [KeyboardInterrupt(), SystemExit(2), asyncio.CancelledError()])
+def test_a_base_exception_from_nanoserve_still_persists_stops_and_propagates(tmp_path, exit_):
+    world = World(tmp_path, fail_nanoserve=exit_)
+    with pytest.raises(type(exit_)):
+        world.run()
+    assert world.names() == ["gpu_probe", "run:nanoserve", "persist:nanoserve", "stop"]
+    assert [s.label for s in world.stages] == ["dry:preflight", "dry:nanoserve"]
+
+
+def test_a_base_exception_from_vllm_still_persists_and_propagates(tmp_path):
+    world = World(tmp_path, fail_vllm=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        world.run()
+    names = world.names()
+    assert names[-1] == "persist:vllm" and "run:vllm" in names
+    assert [s.label for s in world.stages][-1] == "dry:vllm"
+
+
+def test_a_failed_nanoserve_with_the_group_still_alive_says_so(tmp_path):
+    world = World(
+        tmp_path, fail_nanoserve=RuntimeError("the server died"), mem=(300,), alive=(True,)
+    )
+    outcome = world.run()
+    names = world.names()
+    assert names[:4] == ["gpu_probe", "run:nanoserve", "persist:nanoserve", "stop"]
+    assert "alive" in names  # the group was looked at, not assumed dead
+    assert any("process group" in e for e in outcome.errors)
+    assert any("the server died" in e for e in outcome.errors)
+    assert "run:vllm" not in names
+
+
+def test_a_failed_nanoserve_whose_group_is_dead_has_only_the_engine_error(tmp_path):
+    world = World(
+        tmp_path, fail_nanoserve=RuntimeError("the server died"), mem=(300,), alive=(False,)
+    )
+    outcome = world.run()
+    assert len(outcome.errors) == 1 and "the server died" in outcome.errors[0]
+    assert "alive" in world.names()
+
+
+def test_a_failing_stop_and_a_live_group_are_both_reported(tmp_path):
+    world = World(
+        tmp_path,
+        fail_nanoserve=RuntimeError("the server died"),
+        stop_error=OSError("no such process group"),
+        mem=(300,),
+        alive=(True,),
+    )
+    outcome = world.run()
+    assert any("no such process group" in e for e in outcome.errors)
+    assert any("process group" in e and "alive" in e for e in outcome.errors)
+
+
+@pytest.mark.parametrize("which", ["mem_error", "alive_error"])
+def test_a_probe_that_raises_does_not_lose_the_outcome(tmp_path, which):
+    world = World(tmp_path, **{which: RuntimeError("nvidia-smi: not found")})
+    outcome = world.run()  # returns
+    assert "run:vllm" not in world.names()
+    assert any("nvidia-smi: not found" in e for e in outcome.errors)
+    assert outcome.engines["nanoserve"].ok is True
+    assert "persist:nanoserve" in world.names()
+
+
+def test_a_persist_failure_at_a_point_is_recorded_and_the_sweep_goes_on(tmp_path):
+    world = World(
+        tmp_path,
+        points=[{"rate": 1.0}, {"rate": 2.0}, {"rate": 4.0}],
+        point_persist_error=OSError("volume commit failed"),
+    )
+    outcome = world.run()
+    names = world.names()
+    assert names.count("persist:nanoserve:point") == 3  # every point was still offered to persist
+    assert "run:vllm" in names  # the sweep was not aborted
+    assert outcome.engines["nanoserve"].ok is True  # and the failure is not the engine's
+    assert outcome.engines["nanoserve"].error is None
+    assert not outcome.ok
+    assert any(
+        "persist" in e and "point" in e and "volume commit failed" in e for e in outcome.errors
+    )
+    assert not any(e.startswith("nanoserve failed") for e in outcome.errors)
+
+
+def test_a_persist_failure_after_an_engine_is_recorded_and_not_the_engines(tmp_path):
+    world = World(tmp_path, engine_persist_error=OSError("volume commit failed"))
+    outcome = world.run()
+    assert outcome.engines["nanoserve"].ok is True and outcome.engines["vllm"].ok is True
+    assert any("persist after nanoserve failed" in e for e in outcome.errors)
+    assert any("persist after vllm failed" in e for e in outcome.errors)
+    assert not outcome.ok
 
 
 # --- the module itself ---------------------------------------------------------------------------
