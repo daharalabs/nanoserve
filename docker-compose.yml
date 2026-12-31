@@ -1,0 +1,58 @@
+# nanoserve and stock vLLM side by side on a Linux host with an NVIDIA GPU (NVIDIA Container
+# Toolkit installed). The CUDA flavour is never built or run by this repository: only
+# `docker compose config -q` runs, in CI and in `make docker-config`. The vLLM tag is pinned in
+# bench/pins.py (tests/test_container.py keeps the two equal).
+#
+#   docker compose up --build nanoserve     # nanoserve on :8000
+#   docker compose up vllm                  # vLLM on :8001 (the image is about 10 GB)
+#
+# The two engines share one GPU: start one at a time, or set NANOSERVE_GPU_MEMORY_UTILIZATION and
+# vLLM's --gpu-memory-utilization so that both fit.
+
+services:
+  nanoserve:
+    build:
+      context: .
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu132
+    image: nanoserve:local
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_ID: ${MODEL_ID:-Qwen/Qwen3-0.6B}
+      HOST: 0.0.0.0
+      PORT: "8000"
+      NANOSERVE_DEVICE: cuda
+      NANOSERVE_ATTENTION_BACKEND: triton
+      TRITON_DEFAULT_FP_FUSION: "1"
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
+      - ./models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  vllm:
+    image: vllm/vllm-openai:v0.36.0
+    # Not run here: the image was not pulled and this command line was not exercised.
+    command: ["--model", "${MODEL_ID:-Qwen/Qwen3-0.6B}", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    ipc: host
+    volumes:
+      - vllm-hf-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  hf-cache:
+  vllm-hf-cache:

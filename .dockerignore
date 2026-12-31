@@ -1,0 +1,20 @@
+# Keep secrets, state and bulk out of the build context (the Dockerfile copies only what it names,
+# but `docker build` still sends the whole context to the daemon).
+.env
+.env.*
+!.env.example
+.git
+.github
+.venv
+.superpowers
+.pytest_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+models/
+artifacts/
+docs/
+tests/
+bench/results/
+*.safetensors
+*.gguf

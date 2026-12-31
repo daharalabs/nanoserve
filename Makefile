@@ -1,7 +1,7 @@
 # nanoserve — the key commands, in one place.
 # Later sessions add more targets (serve, bench, figures, ...).
 
-.PHONY: lint test test-mps test-parity test-golden test-server smoke smoke-tiny bench bench-tiny demo readme readme-check secrets check kaggle-cuda kaggle-cuda-parity kaggle-record-golden kaggle-smoke
+.PHONY: lint test test-mps test-parity test-golden test-server smoke smoke-tiny bench bench-tiny demo readme readme-check secrets check kaggle-cuda kaggle-cuda-parity kaggle-record-golden kaggle-smoke docker-build docker-config
 
 lint:
 	uv run ruff check . && uv run ruff format --check .
@@ -106,6 +106,19 @@ kaggle-record-golden:
 
 kaggle-smoke:
 	uv run --env-file $(ENV_FILE) python scripts/kaggle_run.py --branch $(BRANCH) --marker smoke
+
+# The container image, CPU flavour (the same build the `docker` CI job runs; the CUDA flavour,
+# TORCH_INDEX=https://download.pytorch.org/whl/cu132, is never built or run by this repository).
+# The build needs the network for the base images, PyPI and the PyTorch index. Then, for example,
+#   docker run --rm nanoserve:local python -c "import nanoserve"
+TORCH_INDEX ?= https://download.pytorch.org/whl/cpu
+docker-build:
+	docker build --build-arg TORCH_INDEX=$(TORCH_INDEX) \
+		--build-arg NANOSERVE_GIT_COMMIT=$(shell git rev-parse HEAD) -t nanoserve:local .
+
+# Parse and validate docker-compose.yml (no image is pulled or built).
+docker-config:
+	docker compose config -q
 
 # The local gate before opening a PR.
 check: lint test readme-check

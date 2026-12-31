@@ -58,3 +58,22 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --extra dev
       - run: uv run python scripts/readme_sync.py --check
+
+  docker:
+    # Builds the CPU flavour of the Dockerfile (the CUDA flavour is never built here: its torch
+    # wheels would not fit a runner's disk and the runner has no GPU), imports nanoserve in it,
+    # and validates the compose file. The vLLM image is not pulled.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the CPU image
+        run: >
+          docker build
+          --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu
+          --build-arg NANOSERVE_GIT_COMMIT=${{ github.sha }}
+          -t nanoserve:ci .
+      - run: docker run --rm nanoserve:ci python -c "import nanoserve"
+      - run: docker compose config -q
