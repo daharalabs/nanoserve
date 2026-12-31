@@ -6,6 +6,10 @@
     "platform": "fixture-os",
     "python": "3.12.0"
   },
+  "client_settings": {
+    "health_interval_s": 0.5,
+    "request_timeout_s": 600.0
+  },
   "engine": "nanoserve",
   "hardware": "Test GPU (fixture)",
   "headline": {
@@ -202,6 +206,7 @@
   "seed": 0,
   "server": {
     "engine": {
+      "attention_backend": "triton",
       "device": "cuda",
       "dtype": "torch.bfloat16",
       "kv_budget_bytes": 1073741824,

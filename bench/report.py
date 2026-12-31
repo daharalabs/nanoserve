@@ -79,7 +79,8 @@ class ResultsError(ValueError):
 def load_results(results_dir: Path) -> list[dict]:
     """Read every ``*.json`` of ``results_dir``, sorted by file name; check the schema.
 
-    A directory that does not exist holds no results. Each returned dictionary is the file's
+    A directory that does not exist holds no results. A file marked ``"complete": false`` is a
+    checkpoint of an unfinished run (``bench.sweep``) and raises ``ResultsError``. Each returned dictionary is the file's
     content plus ``_file``, the file's name, which the Source column links to.
     """
     if not results_dir.is_dir():
@@ -92,6 +93,11 @@ def load_results(results_dir: Path) -> list[dict]:
             raise ResultsError(f"{path.name} is not readable JSON ({err})") from err
         if not isinstance(data, dict):
             raise ResultsError(f"{path.name} must contain a JSON object")
+        if data.get("complete") is False:
+            raise ResultsError(
+                f'{path.name} is a partial result ("complete": false), not a finished run; '
+                f"resume the run or move the file out of {results_dir}"
+            )
         _check_schema(path.name, data)
         loaded.append({**data, FILE_KEY: path.name})
     return loaded
@@ -221,15 +227,28 @@ def _shorten(value: Any) -> str:
     return text if len(text) <= 60 else text[:57] + "..."
 
 
+def _missing(value: Any) -> bool:
+    """True for a value the file does not carry: absent (None), or an empty list or object."""
+    return value is None or (isinstance(value, list | dict) and not value)
+
+
+# The labels that read as plurals ("client settings differ"); the others take "differs".
+_PLURAL_LABELS = frozenset({"client settings"})
+
+
 def headline_ratio(ours: dict, theirs: dict) -> tuple[float | None, str]:
     """Our throughput at the SLO over theirs, or ``None`` and the reason it cannot be compared.
 
     Either run with an unknown ``hardware`` (``"unknown"`` or null) cannot be compared: two
-    unknowns would match as equal. The two runs must agree on ``hardware``,
-    ``workload.workload_sha256``, ``slo``, ``request``, the list of rates, ``seed``, ``warmup`` and ``model_label``, and on
-    ``server.engine.dtype`` when both report one. The reason names the first field, in that
-    order, that differs. The ratio is the output throughput at the SLO of ``ours`` over that
-    of ``theirs`` (the ``throughput_at_slo`` headline, not the peak).
+    unknowns would match as equal. The two runs must agree, in this order, on ``hardware``,
+    ``workload.workload_sha256``, ``slo``, ``request``, the list of rates, ``seed``, ``warmup``,
+    ``model_label`` and ``client_settings`` (the request timeout and health interval, risk 29);
+    a field that is missing on both sides is not comparable ("<field> is missing on both
+    sides"), because two absences would match as equal. Then ``server.engine.dtype`` must be
+    resolved on both sides (a result without one is not comparable, vLLM's included) and equal,
+    and ``server.engine.attention_backend`` must be equal when both sides report one. The reason
+    names the first field that differs. The ratio is the output throughput at the SLO of
+    ``ours`` over that of ``theirs`` (the ``throughput_at_slo`` headline, not the peak).
     """
     if any(result.get("hardware") in (None, "unknown") for result in (ours, theirs)):
         return None, "hardware is unknown"
@@ -246,13 +265,34 @@ def headline_ratio(ours: dict, theirs: dict) -> tuple[float | None, str]:
         ("seed", ours.get("seed"), theirs.get("seed")),
         ("warmup", ours.get("warmup"), theirs.get("warmup")),
         ("model_label", ours.get("model_label"), theirs.get("model_label")),
+        ("client settings", ours.get("client_settings"), theirs.get("client_settings")),
     ]
+    for name, ours_value, theirs_value in checks:
+        plural = name in _PLURAL_LABELS
+        if _missing(ours_value) and _missing(theirs_value):
+            return None, f"{name} {'are' if plural else 'is'} missing on both sides"
+        if ours_value != theirs_value:
+            differ = "differ" if plural else "differs"
+            return None, (
+                f"{name} {differ} (ours {_shorten(ours_value)}, theirs {_shorten(theirs_value)})"
+            )
+
     our_dtype = _get(ours, "server", "engine", "dtype")
     their_dtype = _get(theirs, "server", "engine", "dtype")
-    if our_dtype is not None and their_dtype is not None:
-        checks.append(("server.engine.dtype", our_dtype, their_dtype))
-    for name, ours_value, theirs_value in checks:
-        if ours_value != theirs_value:
+    if our_dtype is None or their_dtype is None:
+        side = (
+            "both sides"
+            if our_dtype is None and their_dtype is None
+            else ("ours" if our_dtype is None else "theirs")
+        )
+        return None, f"server.engine.dtype is missing on {side}"
+    our_backend = _get(ours, "server", "engine", "attention_backend")
+    their_backend = _get(theirs, "server", "engine", "attention_backend")
+    for name, ours_value, theirs_value in (
+        ("server.engine.dtype", our_dtype, their_dtype),
+        ("server.engine.attention_backend", our_backend, their_backend),
+    ):
+        if ours_value is not None and theirs_value is not None and ours_value != theirs_value:
             return None, (
                 f"{name} differs (ours {_shorten(ours_value)}, theirs {_shorten(theirs_value)})"
             )

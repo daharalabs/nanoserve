@@ -253,6 +253,14 @@ def _change_label(d):
     d["model_label"] = "other/model"
 
 
+def _change_client_settings(d):
+    d["client_settings"]["request_timeout_s"] = 30.0
+
+
+def _change_backend(d):
+    d["server"]["engine"]["attention_backend"] = "reference"  # the nanoserve fixture says triton
+
+
 def _change_dtype(d):
     d["server"] = {"engine": {"dtype": "float16"}, "env": None}
 
@@ -268,6 +276,7 @@ def _change_dtype(d):
         (_change_seed, "seed"),
         (_change_warmup, "warmup"),
         (_change_label, "model_label"),
+        (_change_client_settings, "client settings differ"),
         (_change_dtype, "server.engine.dtype"),
     ],
 )
@@ -292,9 +301,103 @@ def test_ratio_names_the_first_differing_field_in_the_stated_order():
     assert "workload.workload_sha256" in reason
 
 
-def test_ratio_ignores_dtype_when_one_side_does_not_report_it():
-    ratio, _ = headline_ratio(_ours(), _theirs())  # the vLLM fixture has no engine block
+def test_ratio_of_the_fixture_pair_is_the_throughput_quotient():
+    ratio, reason = headline_ratio(_ours(), _theirs())
+    assert reason == ""
+    assert ratio == pytest.approx(320.0 / 400.0)
+
+
+def test_ratio_refuses_a_vllm_result_without_a_resolved_dtype():
+    theirs = _theirs()
+    theirs["server"] = {"engine": None, "env": None}
+    assert headline_ratio(_ours(), theirs) == (None, "server.engine.dtype is missing on theirs")
+    theirs["server"] = {"engine": {"num_kv_blocks": 3}, "env": None}  # an engine block, no dtype
+    assert headline_ratio(_ours(), theirs) == (None, "server.engine.dtype is missing on theirs")
+
+
+def test_ratio_refuses_a_nanoserve_result_without_a_resolved_dtype():
+    ours = _ours()
+    del ours["server"]["engine"]["dtype"]
+    assert headline_ratio(ours, _theirs()) == (None, "server.engine.dtype is missing on ours")
+
+
+def test_ratio_refuses_when_neither_side_has_a_dtype():
+    ours, theirs = _ours(), _theirs()
+    del ours["server"]["engine"]["dtype"]
+    theirs["server"] = {"engine": None, "env": None}
+    assert headline_ratio(ours, theirs) == (None, "server.engine.dtype is missing on both sides")
+
+
+def test_ratio_refuses_different_client_settings():
+    theirs = _theirs()
+    theirs["client_settings"]["request_timeout_s"] = 30.0
+    ratio, reason = headline_ratio(_ours(), theirs)
+    assert ratio is None
+    assert reason == (
+        "client settings differ (ours {'health_interval_s': 0.5, 'request_timeout_s': 600.0}, "
+        "theirs {'health_interval_s': 0.5, 'request_timeout_s': 30.0})"
+    )
+
+
+def test_ratio_refuses_different_attention_backends():
+    theirs = _theirs()
+    theirs["server"]["engine"]["attention_backend"] = "reference"
+    assert headline_ratio(_ours(), theirs) == (
+        None,
+        "server.engine.attention_backend differs (ours 'triton', theirs 'reference')",
+    )
+
+
+def test_ratio_ignores_the_backend_when_one_side_does_not_report_it():
+    ratio, _ = headline_ratio(_ours(), _theirs())  # the vLLM fixture reports none
     assert ratio is not None
+    theirs = _theirs()
+    theirs["server"]["engine"]["attention_backend"] = "triton"
+    ratio, _ = headline_ratio(_ours(), theirs)
+    assert ratio is not None
+
+
+def _remove_both(path):
+    def remove(data):
+        for key in path[:-1]:
+            data = data[key]
+        data.pop(path[-1], None)
+
+    return remove
+
+
+def _empty_points(data):
+    data["points"] = []
+
+
+_MISSING_ON_BOTH = [
+    ("workload.workload_sha256", _remove_both(("workload", "workload_sha256"))),
+    ("slo", _remove_both(("slo",))),
+    ("request", _remove_both(("request",))),
+    ("request rates", _empty_points),
+    ("seed", _remove_both(("seed",))),
+    ("warmup", _remove_both(("warmup",))),
+    ("model_label", _remove_both(("model_label",))),
+    ("client settings", _remove_both(("client_settings",))),
+]
+
+
+@pytest.mark.parametrize(("name", "remove"), _MISSING_ON_BOTH, ids=[n for n, _ in _MISSING_ON_BOTH])
+def test_a_field_missing_on_both_sides_is_not_comparable(name, remove):
+    ours, theirs = _ours(), _theirs()
+    remove(ours)
+    remove(theirs)
+    verb = "are" if name == "client settings" else "is"
+    assert headline_ratio(ours, theirs) == (None, f"{name} {verb} missing on both sides")
+
+
+@pytest.mark.parametrize(("name", "remove"), _MISSING_ON_BOTH, ids=[n for n, _ in _MISSING_ON_BOTH])
+def test_a_field_missing_on_one_side_is_a_difference(name, remove):
+    theirs = _theirs()
+    remove(theirs)
+    ratio, reason = headline_ratio(_ours(), theirs)
+    assert ratio is None
+    assert reason.startswith(name) and "missing on both" not in reason
 
 
 @pytest.mark.parametrize("side", ["ours", "theirs"])
@@ -426,7 +529,9 @@ _ORDER = [
     ("seed", _change_seed),
     ("warmup", _change_warmup),
     ("model_label", _change_label),
+    ("client settings", _change_client_settings),
     ("server.engine.dtype", _change_dtype),
+    ("server.engine.attention_backend", _change_backend),
 ]
 
 

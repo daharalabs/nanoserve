@@ -30,7 +30,7 @@ Run: seed 0, warmup 4, 16 requests per point, rates 1, 2, 4, inf req/s.
 
 SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
 
-Stamp: not reported by the server.
+Stamp: dtype torch.bfloat16; num_kv_blocks —; kv_budget_bytes —.
 
 | Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
 |---|---|---|---|---|---|---|---|---|---|---|---|
