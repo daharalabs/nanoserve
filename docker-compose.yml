@@ -1,0 +1,83 @@
+# nanoserve and stock vLLM on a Linux host with an NVIDIA GPU (NVIDIA Container Toolkit needed).
+# The CUDA flavour is never built or run by this repository: only `docker compose config -q` runs,
+# in CI and in `make docker-config`. The vLLM tag is pinned in bench/pins.py (tests/test_container.py
+# keeps the two equal).
+#
+# The two services are alternatives, one engine at a time on the GPU (the benchmark runs them one
+# after the other): each has its own profile, so a plain `docker compose up` starts neither.
+#
+#   docker compose --profile nanoserve up --build   # nanoserve on :8000
+#   docker compose --profile vllm up                # vLLM on :8001 (the image is about 10 GB)
+#
+# Both get the same GPU_MEMORY_UTILIZATION and (vLLM only) max model length. "Matched" means the
+# same number, not the same KV capacity: nanoserve takes the fraction of the memory free after the
+# weights, vLLM a fraction of the GPU's total memory. nanoserve has no variable for the model
+# length; it uses the model's own context length, 40960 for the default Qwen3-0.6B, so
+# MAX_MODEL_LEN below is for that model. The defaults are the numbers in bench/pins.py.
+
+services:
+  nanoserve:
+    profiles: ["nanoserve"]
+    build:
+      context: .
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu132
+        # The commit is stamped into the image (there is no .git in it); export it before building:
+        # NANOSERVE_GIT_COMMIT=$(git rev-parse HEAD)
+        NANOSERVE_GIT_COMMIT: ${NANOSERVE_GIT_COMMIT:-}
+    # A tag of its own: `make docker-build` makes nanoserve:cpu-local, which cannot run on cuda.
+    image: nanoserve:cuda-local
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_ID: ${MODEL_ID:-Qwen/Qwen3-0.6B}
+      HOST: 0.0.0.0
+      PORT: "8000"
+      NANOSERVE_DEVICE: cuda
+      NANOSERVE_ATTENTION_BACKEND: triton
+      NANOSERVE_GPU_MEMORY_UTILIZATION: ${GPU_MEMORY_UTILIZATION:-0.9}
+      TRITON_DEFAULT_FP_FUSION: "1"
+    volumes:
+      # MODEL_DIR of the image (/models): the loader downloads the model here. A named volume
+      # takes the image's ownership of /models (user app), so it is writable by the server.
+      - nanoserve-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  vllm:
+    profiles: ["vllm"]
+    image: vllm/vllm-openai:v0.36.0
+    # Not exercised: the image was not pulled, so the `--model` flag form for 0.36.0 is unverified.
+    command:
+      - --model
+      - ${MODEL_ID:-Qwen/Qwen3-0.6B}
+      - --port
+      - "8001"
+      - --max-model-len
+      - ${MAX_MODEL_LEN:-40960}
+      - --gpu-memory-utilization
+      - ${GPU_MEMORY_UTILIZATION:-0.9}
+    environment:
+      # The vLLM image runs as root and downloads models into the Hugging Face cache.
+      HF_HOME: /root/.cache/huggingface
+    ports:
+      - "8001:8001"
+    ipc: host
+    volumes:
+      - vllm-hf-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  nanoserve-models:
+  vllm-hf-cache:
