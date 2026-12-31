@@ -114,6 +114,13 @@ class FakeKaggle:
         raise AssertionError(f"unexpected command {cmd}")
 
 
+@pytest.fixture(autouse=True)
+def fixed_clone_url(monkeypatch):
+    """The kernel's clone URL is read from the local origin (risk 38); a checkout without an origin
+    must not fail these tests, so the answer is fixed (tests/test_repo_url.py tests the reading)."""
+    monkeypatch.setattr(kaggle_run, "origin_clone_url", lambda root: "https://example.org/o/r.git")
+
+
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
