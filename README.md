@@ -148,7 +148,7 @@ On the fixed-length workload (213 prompt tokens, 219 output tokens), nanoserve r
 | vLLM | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 5982.1 | at inf req/s; highest rate swept | 382.8 | 5982.1 | — | [vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json](bench/results/vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json) |
 
 <details>
-<summary>nanoserve, Apple M6 (MPS), Qwen/Qwen3-0.6B: sweep</summary>
+<summary>nanoserve, Apple M6 (MPS), Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 0.05, 0.1, 0.2, inf req/s.
 
@@ -168,7 +168,7 @@ Failures: inf req/s: timeout ×57
 </details>
 
 <details>
-<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, Fixed length: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
 
@@ -186,7 +186,7 @@ Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve com
 </details>
 
 <details>
-<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
 
@@ -206,7 +206,7 @@ Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve com
 </details>
 
 <details>
-<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, Fixed length: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
 
@@ -224,7 +224,7 @@ Stamp: GPU NVIDIA A100-SXM4-40GB; vLLM 0.36.0; torch 2.14.0+cu130; dtype torch.b
 </details>
 
 <details>
-<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
 

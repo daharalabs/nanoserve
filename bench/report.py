@@ -555,7 +555,12 @@ def _details(result: dict) -> str:
     failures = _failures_line(result)
     title = ", ".join(
         _text(part)
-        for part in (_engine_name(result["engine"]), result["hardware"], result["model_label"])
+        for part in (
+            _engine_name(result["engine"]),
+            result["hardware"],
+            result["model_label"],
+            workload_title(result["workload"]),
+        )
     )
     lines = [
         "<details>",

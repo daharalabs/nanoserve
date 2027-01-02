@@ -6,7 +6,7 @@ On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's outpu
 | vLLM | Test GPU (fixture) | fixture/tiny-model | sharegpt, 16 requests per point | 400.0 | at 4 req/s; inf req/s exceeded p95 TTFT ≤ 2000 ms | 120.0 | 480.0 | — | [vllm_fixture.json](bench/results/vllm_fixture.json) |
 
 <details>
-<summary>nanoserve, Test GPU (fixture), fixture/tiny-model: sweep</summary>
+<summary>nanoserve, Test GPU (fixture), fixture/tiny-model, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 16 requests per point, rates 1, 2, 4, inf req/s.
 
@@ -24,7 +24,7 @@ Stamp: device cuda; GPU Test GPU (fixture); torch 0.0.0+fixture; nanoserve commi
 </details>
 
 <details>
-<summary>vLLM, Test GPU (fixture), fixture/tiny-model: sweep</summary>
+<summary>vLLM, Test GPU (fixture), fixture/tiny-model, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 16 requests per point, rates 1, 2, 4, inf req/s.
 

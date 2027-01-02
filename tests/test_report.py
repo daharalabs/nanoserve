@@ -833,3 +833,17 @@ def test_ratio_ignores_a_matched_setting_that_neither_side_carries(field):
     del theirs["server"]["engine"][field]
     ratio, _ = headline_ratio(ours, theirs)
     assert ratio is not None
+
+
+def test_the_summary_of_a_sweep_names_its_workload(tmp_path):
+    _write(tmp_path, "nanoserve_a_fixed.json", _fixed_len(_ours()))
+    _write(tmp_path, "nanoserve_b_sharegpt.json", _ours())
+    summaries = [
+        line
+        for line in render_results(load_results(tmp_path)).splitlines()
+        if line.startswith("<summary>")
+    ]
+    assert summaries == [
+        "<summary>nanoserve, Test GPU (fixture), fixture/tiny-model, Fixed length: sweep</summary>",
+        "<summary>nanoserve, Test GPU (fixture), fixture/tiny-model, ShareGPT: sweep</summary>",
+    ]
