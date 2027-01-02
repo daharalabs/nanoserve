@@ -1,49 +1,58 @@
 # Handoff
 
-State as of 2026-12-30: S01 to S10 are done. S10 is PR #59 (the Triton decode kernel and the Kaggle
-T4 runner, merged) and its close-out PR (this one; its merge waits for Sourav). PR #57, S09's
-close-out, merged earlier. Next is S11.
+State as of 2027-01-02: S01 to S11 are done. S11 is five merged PRs (#61, #62, #63, #65 and #66:
+the README at the project's stage, the container files, the two-engine harness and vLLM runner, the
+Modal app, and the first A100 baseline) and its close-out PR (this one, expected #67; its merge waits
+for Sourav). PR #60, S10's close-out, merged earlier. Next is S12.
 
 Starting a session? Read `## Next session` first.
 
-Contents. The line numbers are valid at the commit that last touched this list (the S10
-close-out commit); they go stale on the next edit. The `##` sections and the main S08, S09 and S10
-blocks (which are not headings of their own):
+Contents. The line numbers are valid at the commit that last touched this list (the S11
+close-out commit); they go stale on the next edit. The `##` sections and the main S08, S09, S10 and
+S11 blocks (which are not headings of their own):
 
-- line   48: State
-- line   77: State: what merged in S08
-- line   88: State: what merged in S09, open issues, CI, test counts
-- line  545: State: what merged in S10 (the PR, the close-out, the repository address)
-- line  588: State: S08 evidence (mutants per task, probes, flaky CI test, CI times)
-- line  781: State: S09 evidence (the Apple M6 row, pilot, orphan incident, vLLM sampler)
-- line 1013: State: S10 evidence (T4 environment, Kaggle facts, measured tolerances, runs, test counts, reviews)
-- line 1146: Design row to GitHub issue
-- line 1175: Decisions
-- line 1818: Decisions: S08 plan rulings D1 to D13
-- line 1941: Decisions: S08 session (Sourav's instructions, rulings R1 to R11, reviews)
-- line 2098: Decisions: S09 plan rulings D1 to D15
-- line 2143: Decisions: S09 session (Sourav's instructions, rulings, reviews)
-- line 2252: Decisions: S10 plan rulings D1 to D15
-- line 2321: Decisions: S10 session (Sourav's instructions, rulings P1 to T4c, reviews)
-- line 2412: Interfaces now frozen for S11 to S12
-- line 2985: Interfaces: S08 async engine (AsyncEngine, RequestGroup)
-- line 3034: Interfaces: S08 HTTP contract (routes, streaming, errors)
-- line 3141: Interfaces: S08 examples, smoke script, Makefile
-- line 3191: Interfaces: S09 /health, engine stats, env stamp, bench package, results JSON
-- line 3322: Interfaces: S10 Triton backend, backend check, Kaggle runner, T4 goldens
-- line 3403: Interfaces: test helpers
-- line 3527: Interfaces: test-run commands
-- line 3587: Known risks and to-dos
-- line 3656: Risks 17 to 26 (new in S08; 17 is the flaky CI test)
-- line 3738: Risks 27 to 35 (new in S09; 27 is the batch scaling)
-- line 3814: Risks 36 to 46 (new in S10; 36 to 44 are the open minors)
-- line 4274: New to-dos from S08, by session
-- line 4357: Earlier to-dos that S08 resolved
-- line 4381: New to-dos from S09, by session
-- line 4445: Earlier to-dos that S09 resolved
-- line 4467: New to-dos from S10, by session
-- line 4497: Earlier to-dos that S10 resolved
-- line 4527: Next session (S11)
+- line   57: State
+- line   86: State: what merged in S08
+- line   97: State: what merged in S09, open issues, CI, test counts
+- line  554: State: what merged in S10 (the PR, the close-out, the repository address)
+- line  596: State: what merged in S11 (the five PRs, the measured baseline, the close-out, open items)
+- line  663: State: S08 evidence (mutants per task, probes, flaky CI test, CI times)
+- line  856: State: S09 evidence (the Apple M6 row, pilot, orphan incident, vLLM sampler)
+- line 1088: State: S10 evidence (T4 environment, Kaggle facts, measured tolerances, runs, test counts, reviews)
+- line 1221: State: S11 evidence (Modal facts, spend, the visits, measured tolerances, test counts, reviews)
+- line 1378: Design row to GitHub issue
+- line 1407: Decisions
+- line 2050: Decisions: S08 plan rulings D1 to D13
+- line 2173: Decisions: S08 session (Sourav's instructions, rulings R1 to R11, reviews)
+- line 2330: Decisions: S09 plan rulings D1 to D15
+- line 2375: Decisions: S09 session (Sourav's instructions, rulings, reviews)
+- line 2484: Decisions: S10 plan rulings D1 to D15
+- line 2553: Decisions: S10 session (Sourav's instructions, rulings P1 to T4c, reviews)
+- line 2644: Decisions: S11 plan rulings D1 to D16
+- line 2698: Decisions: S11 session (Sourav's words, rulings P1 to T8a, reviews)
+- line 2789: Interfaces now frozen for S12 to S13
+- line 3362: Interfaces: S08 async engine (AsyncEngine, RequestGroup)
+- line 3411: Interfaces: S08 HTTP contract (routes, streaming, errors)
+- line 3518: Interfaces: S08 examples, smoke script, Makefile
+- line 3568: Interfaces: S09 /health, engine stats, env stamp, bench package, results JSON
+- line 3699: Interfaces: S10 Triton backend, backend check, Kaggle runner, T4 goldens
+- line 3780: Interfaces: S11 two-engine bench CLI, results JSON, results document, Modal runner, container
+- line 3890: Interfaces: test helpers
+- line 4014: Interfaces: test-run commands
+- line 4074: Known risks and to-dos
+- line 4149: Risks 17 to 26 (new in S08; 17 is the flaky CI test)
+- line 4231: Risks 27 to 35 (new in S09; 27 is the batch scaling)
+- line 4310: Risks 36 to 46 (new in S10; 36 to 44 are the open minors)
+- line 4361: Risks 47 to 66 (new in S11; the deferred minors and the unverified Modal parts)
+- line 4893: New to-dos from S08, by session
+- line 4976: Earlier to-dos that S08 resolved
+- line 5000: New to-dos from S09, by session
+- line 5064: Earlier to-dos that S09 resolved
+- line 5086: New to-dos from S10, by session
+- line 5116: Earlier to-dos that S10 resolved
+- line 5146: New to-dos from S11, by session
+- line 5207: Earlier to-dos that S11 resolved
+- line 5244: Next session (S12)
 
 ## State
 
@@ -574,10 +583,9 @@ blocks (which are not headings of their own):
   - `scripts/smoke.sh` reads `NANOSERVE_DEVICE` and `NANOSERVE_ATTENTION_BACKEND`, so the tiny smoke
     runs on CUDA with the Triton backend.
   - The plan, `docs/superpowers/plans/2026-12-07-s10-triton-kaggle.md`.
-- This PR (the S10 close-out, branch `docs/16-s10-close-out`, cut from `main` at `fb11c31`,
-  `Refs #16`) rewrites this file, fills in the plan's Outcome note and sets S10 to done in
-  `docs/progress.yml`. Merging it is Sourav's call and has not been asked yet (an earlier approval
-  never carries over).
+- PR #60 (the S10 close-out, branch `docs/16-s10-close-out`, cut from `main` at `fb11c31`, `Refs
+  #16`) rewrote this file, filled in the plan's Outcome note and set S10 to done in
+  `docs/progress.yml`; it merged as `c8fffed`.
 - PR #57 (S09's second PR) merged as `01f2a33`. PR #58, which moves the links to the new repository
   address, was still open when this file was written, so S10's own lines keep the links that `main`
   has: the repository is now `daharalabs/nanoserve` (the old address redirects), while the README
@@ -585,6 +593,73 @@ blocks (which are not headings of their own):
 - Open issues after S10: not re-counted for this close-out (no `gh issue list` was run). Issue #16
   is closed by PR #59; #13 was to close with PR #57 (its plan gave it `Closes #13`). The next ones
   are #14, #15 and #18 (S11, derived from the row rule).
+- S11 merged as five PRs, all squash-merged after Sourav's per-PR approval (the merge times are
+  `gh pr view` `mergedAt`, UTC; file and line counts are `git diff --shortstat` of each squash against
+  its parent, measured for this close-out). Issues #14, #15 and #18 are closed (checked with `gh
+  issue list`; #17, S12's, and #19 and #20, S13's, are open). The plan is
+  `docs/superpowers/plans/2026-12-30-s11-container-modal-baseline.md`.
+  - PR #61 (`8839a62`, 2026-12-31T13:48:59Z, `Refs #18`), "docs: README at the project's stage, S11 plan,
+    first results GIF (S11)": the README text brought up to S10, the plan, and a first results GIF
+    recorded from the committed Apple M6 JSON (`docs/media/tapes/results-mac.tape`). 5 files, 213
+    insertions and 13 deletions.
+  - PR #62 (`17f8a44`, 2026-12-31T20:33:36Z, closed #15), "feat: container files with a pinned vLLM image
+    (S11, #15)": `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `bench/pins.py`,
+    `tests/test_container.py`, the `docker` CI job, `make docker-build` and `make docker-config`. 7
+    files, 481 insertions and 1 deletion.
+  - PR #63 (`e8cb063`, 2027-01-02T06:59:13Z, `Refs #14`), "feat: engine-agnostic benchmark harness, vLLM
+    runner, Modal helpers (S11, #14)": `bench/sweep.py` and `bench/run_ours.py` take an engine, a hardware
+    label, an injected stamp, a checkpoint and `--resume`; `bench/workloads/fixed_len.py`;
+    `bench/run_vllm.py`; `bench/modal_helpers.py` (the rate card, the spend ledger, the cap, the
+    sweep plans, `orchestrate`); `scripts/repo_url.py` (risk 38); `headline_ratio` compares
+    `client_settings`; the bfloat16 CUDA cases in measurement mode. 28 files, 6639 insertions and 182
+    deletions; 12 commits on the branch.
+  - PR #65 (`fc96363`, 2027-01-02T10:39:16Z, closed #14), "feat: Modal benchmark runner with a spend cap,
+    preflight and dry run (S11, #14)": `bench/modal_app.py`, `scripts/render_modal_image.py`, the pinned
+    bfloat16 tolerances (`tests/test_triton_paged.py`, `tests/test_cuda_parity.py`,
+    `tests/test_tolerance_tables.py`), and the reported plan of 100 requests per point. It carries the
+    evidence of the preflight and the dry run (visits A and B). 10 files, 4333 insertions and 52
+    deletions.
+  - PR #66 (`46a6b53`, 2027-01-02T12:05:38Z, closed #18), "feat: first A100 baseline, generated RESULTS.md
+    and plot (S11, #18)": the results generator (`render_results_md` in `bench/report.py`), the plot
+    (`bench/plot.py`), `scripts/make_results.py`, `make results` and `make results-check` (the latter
+    inside `make check`), the CI `results` job, the four A100 result files in `bench/results/`,
+    `docs/RESULTS.md`, `docs/figures/results.svg`, the README status, results and Reproduce
+    sections, and `docs/media/results.gif`. 21 files, 5815 insertions and 50 deletions. All CI
+    checks were green on it (`lint`, `gitleaks`, `test`, `readme`, `results`, `docker`;
+    CodeRabbit skipped), so the SVG built on the Mac is byte-identical to the one built on the
+    Linux runner: the plan's fallback (D16, drop the SVG from the byte check) was not needed.
+  - PR #64 (`f6ccc0e`, "docs: link the lab website") merged between #63 and #65 and is not part of
+    S11.
+  - Measured result, from `docs/RESULTS.md` (one Modal A100-SXM4-40GB, Qwen3-0.6B, both engines in
+    one container, label `reported-fc963630c7-20270102T104003Z`, commit `fc96363` from a clean
+    `main`). ShareGPT (the headline): nanoserve 539.0 output tok/s at 16 req/s (p95 TTFT 1659.3
+    ms) against vLLM 0.36.0 at 5982.1 tok/s at inf req/s (p95 TTFT 382.8 ms): 9.0%. Fixed length
+    (213 prompt and 219 output tokens): 918.0 tok/s at 16 req/s (p95 TTFT 1697.4 ms) against
+    13605.0 at inf (p95 TTFT 294.2 ms): 6.7%. The SLO is p95 TTFT at or below 2000 ms. Both ratios
+    are upper bounds for the sweep: vLLM's p95 TTFT was at most 382.8 ms at every rate, so its best
+    point within the SLO is the highest rate swept, a 100-request burst that lasted 3.26 s
+    (ShareGPT) and 1.61 s (fixed length); the throughput vLLM sustains at the 2000 ms limit was not
+    measured. nanoserve's p95 TTFT at inf was 2313.2 ms and 2539.2 ms, over the limit, so 16 req/s
+    is its best point. The peaks are 634.6 and 1244.3 tok/s for nanoserve and 5982.1 and 13605.0
+    for vLLM. Every point of both engines has 100 of 100 requests ok. No cause for the gap is
+    established: no profile was taken (S13 measures it).
+  - The repository description was updated on 2027-01-02, after Sourav's "please proceed with your
+    recommendations" (risk 8): "A small LLM inference engine with a paged KV cache and continuous
+    batching, an OpenAI-compatible server and a benchmark harness. First A100 baseline: 9.0% of
+    vLLM's throughput on ShareGPT (Qwen3-0.6B), an upper bound for that sweep." (`gh repo view`.)
+    No `v0.1.0` tag was made (S12 owns the release). The repository is now
+    `dahara-ai-labs/nanoserve`; `origin` in this checkout still reads `sourav-dhar/nanoserve`, and
+    the old address redirects.
+- This PR (the S11 close-out, branch `docs/11-s11-close-out`, cut from `main` at `46a6b53`, `Refs
+  #18`, expected number #67) rewrites this file, fills in the plan's Outcome note, sets S11's `prs`
+  to `[61, 62, 63, 65, 66, 67]` in `docs/progress.yml`, and adds the note that the Modal profile of
+  the design (`sanitdhar`) is superseded in the design, the roadmap and `.env.example`. Merging it
+  is Sourav's call and has not been asked yet (an earlier approval never carries over).
+- PR #58 (links to the new repository address) is still open and is stale: it points at
+  `daharalabs`, and the repository is now `dahara-ai-labs/nanoserve`. The README links, the
+  generated README table and `scripts/readme_sync.REPO` still say `sourav-dhar/nanoserve` (risk 38).
+- Open issues after S11 (`gh issue list`, 2027-01-02): #17 (S12 Docs), #19 and #20 (S13) and the
+  later sessions' issues; #13 to #16 and #18 are closed.
 - S08 evidence, from the session ledger, the task, fix-wave, and gates reports, the two PR
   reviews, and my own CI-log reads for this close-out (Apple M6, torch 2.15.0, transformers
   5.22.2; the Linux CI runner runs the tiny-checkpoint tests only). The ledger and reports live in
@@ -1142,6 +1217,165 @@ blocks (which are not headings of their own):
     `generic-api-key` findings in `3e54e14`) was fixed in `28cb5d9` with an allowlist entry that
     needs the rule, the file and a whole manifest-shaped line to match; its proof is in
     `gitleaks-fix-report.md`.
+
+- S11 evidence, from the session ledger (`.superpowers/sdd/2026-12-30-s11-container-modal-baseline/
+  progress.md`, not committed; the authority for what happened), the task, review and final-review
+  reports in the same folder, the Modal spend ledger (`~/.nanoserve/modal-ledger.json`, outside
+  every checkout), `docs/RESULTS.md` and the JSON in `bench/results`. Every number below is quoted
+  from one of those sources or measured for this close-out; derived arithmetic is labelled.
+  - The Modal facts (for S13 and S19; the runbook is the docstring at the top of
+    `bench/modal_app.py`):
+    - Profile `localforindia-10`: Sourav's choice of 2026-12-30 ("the modal account is localforindia
+      one"). The design's `sanitdhar` is superseded; `EXPECTED_PROFILE` in `bench/modal_app.py` is the
+      constant, and the module refuses to import under any other active profile, or when
+      `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET` is set.
+    - GPU `NVIDIA A100-SXM4-40GB`, 40960 MiB, driver 620.70.10, compute capability 8.0 (both venvs
+      report `sm_80`), requested as `gpu="A100-40GB"`; the container had 8 CPUs and 32768 MiB (the
+      function's request; the vLLM result files carry them in `server.env`). Platform string
+      `Linux-4.19.0-gvisor-x86_64-with-glibc2.41`, Python 3.12.16.
+    - Two venvs in one image (D2). nanoserve: `/opt/nanoserve-venv`, torch 2.15.0+cu132 (CUDA 13.2),
+      Triton from the lock, transformers 5.22.2. vLLM: `/opt/vllm-venv`, `vllm==0.36.0`, torch
+      2.14.0+cu130 (CUDA 13.0). The driver accepted both wheels (the preflight ran CUDA in both).
+      Modal's Python 3.12 base was `python:3.12.10-slim-bookworm` on builder 2025.06 and
+      `python:3.12-slim-trixie` on 2026.10 in the offline render; the build used the workspace's
+      builder, which the ledger does not record.
+    - Image build: 127.73 s (the second `fetch`, commit `69094d0`; the first attempt failed at the
+      layer with the two venvs). The image holds the dependencies (the lock's export minus torch, then
+      torch 2.15.0 from the cu132 index, and vLLM in its own venv); the repository is cloned at the
+      given commit at run time and installed with `uv pip install --no-deps -e .`. The function
+      checks that `sha256(uv.lock)` of the clone equals the image's, that `git rev-parse` equals the
+      commit, and that `git status --untracked-files=no` is clean.
+    - vLLM start: 116.19 s to the ready line at visit A (the ledger's one timing), and "about 116 s
+      each" in the dry run's comment (two starts); KV capacity as logged 312,832 tokens (33.99 GiB).
+      The dry run's fixed overhead was about 350 s for four server starts and their warmups
+      (derived from the wall times below).
+    - The rate card (`modal billing rates`, 2026-12-30): A100 (40 GB) $2.19/hour, CPU
+      $0.0473/core/hour, memory $0.008/GiB/hour, Volumes $0.09/GiB/month. Derived: A100 + 8 CPU +
+      32 GiB = $2.8244/hour (the design's "$2.10/h" is an older figure; design section 3 now says
+      so).
+    - Spend. The ledger's per-step settlements: fetch $0.0844, preflight $0.3236, dry run $0.4589,
+      reported run $1.1508; total counted $2.0177 of the $5 approved (remaining $2.9823). (The ledger
+      notes in `progress.md` give "0.408" for visit A; that is the running total after fetch and
+      preflight, $0.0844 + $0.3236, not the preflight alone; the JSON ledger holds the per-step
+      figures above.) Modal's own `modal billing` summary after each step: "Billed $0.00", every
+      charge covered by credits; Ephemeral Apps $0.02 after the fetch, $0.30 after visit A, $0.78
+      after visit B and $1.84 after visit C (cumulative), against $2.0177 counted by the ledger, so
+      the ledger did not under-count in this run. The first summary also listed Metered $0.09, read
+      in the ledger as the existing Volume storage. After every visit `modal app list` and `modal
+      container list` showed nothing running and the GPU memory read 0 MiB after the vLLM stop.
+    - The approval discipline. Each paid step was announced by name, with the resources, the
+      estimate and the hard maximum, and waited for Sourav's word; the entrypoint refuses without
+      `--approved-usd` at least its own estimate; the $5 cap is a ledger of reservations at
+      `~/.nanoserve/modal-ledger.json` (directory mode 0700, file 0600; a reservation is written
+      before the call and a killed run keeps it in full). Plan estimates and reservations: fetch
+      $0.1373, preflight $1.2710, dry $1.0356, reported $2.2124 (derived from the rate card and the
+      hard timeouts; the four sum to $4.6563, leaving $0.3437 of the $5 when each goes to its
+      maximum).
+    - Volumes kept: `nanoserve-bench-results` (per-run label directories with `started.json`,
+      `progress.json`, `outcome.json`, `manifest.json`, `env.json`, the partial and final JSON, the
+      logs) and `nanoserve-bench-assets` (the Qwen3-0.6B snapshot in `/assets/models`, the pinned
+      ShareGPT file in `/assets/sharegpt`). Sourav kept both on 2027-01-02 ("please proceed with your
+      recommendations"): the storage is covered by the free allowance and the assets are reused.
+    - Lessons. (1) The first paid attempt failed at the image build with "could not parse
+      Dockerfile: line 11 lone quote": two build checks were multi-line strings inside `python -c
+      '...'`, and Modal writes each `run_commands` string as one `RUN` line. Bash accepts the
+      newline, a Dockerfile does not, and no test looked at the rendered text. Render the Dockerfile
+      offline first (`scripts/render_modal_image.py`, which imports the app with the client and prints
+      each layer) and lint it before any unbuilt image is built. (2) `retries=0` does not stop Modal
+      re-submitting an input after a preemption or a lost input (up to 8 attempts, each with a fresh
+      container and timeout; about $22 worst case on the reported run, derived in the review), so
+      every paid function starts by reloading the results Volume and refusing to run when
+      `/<label>/started.json` already exists. (3) `preflight.json` keeps only the last value per
+      measurement name: read the junit files for maxima (it showed a kernel bf16 maximum of 0.0
+      where the junit files hold 2.44140625e-4 in 7 of 97 records; corrected to Sourav). (4) The
+      image build runs before an entrypoint's body, so the approval and cap refusals in the body
+      come after a build; the profile and token refusals run at import, before anything is built.
+      (5) The reported run's expected length was derived from the dry run (about 31 minutes of work,
+      derived); its hard timeout is 45 minutes or the time the remaining budget pays for, whichever
+      is shorter.
+  - The visits, in order (commit, approval, wall time, result):
+
+    | Step | Commit | Sourav's word | Wall (s) | Ledger (USD) | Result |
+    |---|---|---|---|---|---|
+    | fetch, attempt 1 | `1598870` | "yes" | none | 0 | failed at the image build; nothing spent |
+    | fetch, attempt 2 | `69094d0` | "go ahead with the fix" | 44.3 (build 127.7) | 0.0844 | assets on the Volume |
+    | visit A, preflight | `69094d0` | "yes" | 292.5 | 0.3236 | see below |
+    | visit B, dry run | `bf7fe39` | "yes" | 464.9 | 0.4589 | 16 of 16 ok in every point, both engines |
+    | visit C, reported run | `fc96363` | "ye" | 1346.9 | 1.1508 | 400 of 400 ok per engine per workload |
+
+  - Visit A (preflight, label `preflight-69094d051f-20270102T083952Z`). GPU and driver as above;
+    `torch.cuda.is_available()` and `sm_80` in both venvs; the nanoserve `cuda and not parity`
+    selection: 391 tests, 0 failures, 3 skipped (two T4-only cases and a float64 case); the Qwen3
+    parity cases: 7 passed; the vLLM engine ready in 116.19 s with the dtype `torch.bfloat16` parsed
+    from the real 0.36.0 log (the regex that had been written against an assumed format worked) and
+    33.99 GiB of KV capacity (312,832 tokens); GPU memory after the vLLM stop 0 MiB; the CUDA engine tests' KV-sizing
+    measurements were a pool of 205,023 blocks and a KV budget of 41,988,784,128 B (not the
+    benchmark's server, which logged 19,739 blocks and 40,246,050,816 B). Measured maxima for Qwen3-0.6B: kernel bfloat16 0.0 in `preflight.json` (the
+    junit files say 2.44140625e-4 in 7 of 97 records), model bfloat16 0.0, Hugging Face first-token
+    logits bfloat16 0.25 (gap 4.125, argmax equal), teacher-forced bfloat16 0.25 (0 flips, minimum gap
+    3.375); float16 on the A100: kernel 9.765625e-4 (22 of 98 records nonzero), model 3.90625e-3,
+    Hugging Face 0.04296875, teacher-forced 0.046875, all inside the T4-pinned tables.
+  - The pinned bfloat16 tolerances (commit `bf7fe39`, Ruling T7a, rule R11: the smallest one-digit
+    number at least 10 times the measured maximum, and an exact 0 is `torch.equal`):
+    `KERNEL_TOL_BF16` 3e-3, `MODEL_TOL_BF16` 0 (`torch.equal`), `HF_BF16_TOL` 3 and `TEACHER_BF16_TOL`
+    3 for Qwen3 (R11 gives 2.5, rounded up to 3; the measured gaps of 4.125 and 3.375 exceed it, so an
+    argmax cannot flip inside the tolerance). They rest on one A100 visit. `PENDING_MEASUREMENT` in
+    `tests/test_tolerance_tables.py` is empty, and a test fails if it is not while an A100 or vLLM
+    result is committed under `bench/results` (Ruling T5b).
+  - Visit B (dry run, label `dry-bf7fe39795-20270102T093325Z`): nanoserve stage 164.7 s, vLLM stage
+    289.7 s, overhead about 350 s (derived); four result files returned, 16 of 16 ok in every point;
+    nanoserve `git_commit` `bf7fe39`, `git_dirty` false, backend `triton`, dtype `torch.bfloat16`;
+    vLLM dtype `torch.bfloat16`; the fixed-length token totals were exact on both engines (3408 = 16
+    x 213 and 3504 = 16 x 219); `workload_sha256` was equal between the engines for both workloads;
+    GPU memory after: 0. The ratios computed from these 16-request points (0.100 ShareGPT, 0.109 fixed
+    length) were preliminary and are not a result.
+  - Visit C (reported run, label `reported-fc963630c7-20270102T104003Z`): wall 1346.9 s (nanoserve
+    stage 700.2 s, vLLM stage 635.5 s); 100 of 100 requests ok at every point of both engines and
+    both workloads; nanoserve `git_dirty` false, backend `triton`, bfloat16; the four JSON files were
+    committed unchanged (byte-identical to the Modal files, `cmp`). From the JSON: nanoserve had 0
+    preemptions at every point; its highest `num_running_max` was 100 (fixed length, 4 req/s and
+    above) and 93 (ShareGPT, inf), under `max_num_seqs` 128, so that limit did not bind; the
+    ShareGPT inf point lasted 30.729 s on nanoserve and 3.26 s on vLLM, and the fixed-length inf point
+    17.601 s and 1.61 s. The full sweeps are in `docs/RESULTS.md`.
+  - What was not run. The CUDA flavour of the Dockerfile (`TORCH_INDEX` at its cu132 default), the
+    `vllm/vllm-openai:v0.36.0` image and the compose `vllm` service were not built, pulled or run
+    (the CI `docker` job builds the CPU flavour and checks `import nanoserve`); the Linux CUDA
+    commands of the README (no NVIDIA machine here; they follow `scripts/kaggle_run.py`, which ran on
+    the T4 in S10, and the Modal image, whose preflight ran the CUDA tests) and the README's Modal
+    commands after the last edit were not run again; no second A100 visit re-confirmed the bfloat16
+    pins.
+  - Test counts at `46a6b53` plus this PR (`pytest --collect-only` with `--extra bench`, measured for
+    this close-out, 4072 tests in all): `make test` selection (`not mps and not cuda and not parity`)
+    3346; `mps and not parity` 283; `parity and not cuda` 40; `cuda and not parity` 391 (the same 391 were
+    selected on the A100 at visit A); `cuda and parity` 12 (10 in S10 plus the two Qwen3 bfloat16 cases).
+    `make check` result: 3344 passed, 2 skipped, 726 deselected with lint, `readme_sync.py --check` and `make_results.py --check` passing (`make check`, run at the end of this close-out).
+  - Mutants and reviews (Sonnet at high effort throughout, by Sourav's 2026-12-12 rule). Each
+    mutant was applied alone, seen failing and reverted. Task 2: 3, then 4 in its fix round; Task 3: 6; Task 4: 6, then 2 in
+    its fix round; Task 5: 11, then 13 killed on the fix round and one equivalent survivor;
+    Task 6: 7, then 23 in fix round 1 and 6 in fix round 2 (every one failed). Plan review: 3
+    Critical and 15 Important, all answered in the plan. Task 2: spec pass, 0 Critical, 2 Important
+    (I1 the model directory was not writable for uid 10001, I2 the compose engines collided on GPU
+    memory), one fix round, clean. Task 3: 0 Critical, 2 forward-looking Important (I1 the dtype
+    string must match, I2 the all-failed trap), one fix round, clean. Task 4: 1 Important (I1 the
+    vLLM pin was compared after vLLM started, which would have billed up to 900 s of A100 before
+    failing), fixed, clean. Task 5: spec fail on I1, I2 and I4, 4 Important (I1 the cap was not a
+    reservation, I2 `orchestrate` skipped stop and persist on `BaseException`, I3 nothing forced the
+    bfloat16 pins, I4 `RepoUrlError` echoed the raw remote and could leak a token), one fix round,
+    clean. Task 6: 1 Critical (C1, re-submitted inputs) and 8 Important (I1 the image built before
+    the refusals, I2 a direct function call bypassed approval and ledger, I3 no `/health`
+    `attention_backend == "triton"` check, I4 a wrong release, I5 the ledger under-counted startup
+    and bursts, I6 the ledger lived in the checkout, I7 a short preflight timeout without progress
+    commits, I8 parsers read the last line of combined output), fix round 1 clean; fix round 2 (the
+    image build failure) was verified by the controller, not re-reviewed (see the rulings). Task 7's
+    pin commit was checked by the controller against the junit files, and Task 8 had no separate
+    review (Ruling T8a); the whole-branch review of
+    PR #66 (Sonnet, `final-review-pr5.md`): 0 Critical, 2 Important and 8 Minor. Its data check
+    compared the four result files byte for byte with the Modal download and recomputed both ratios
+    from the JSON (538.951 / 5982.134 = 9.009%, 918.010 / 13604.968 = 6.748%). I1 (the README's
+    profile override needs both `NANOSERVE_MODAL_PROFILE_OK` and `--profile-ok`) and I2 (the
+    headline wording "at equal p95 TTFT" and the one-sided vLLM limit) were fixed before the merge;
+    M1 to M5 and M8 too. M6 and M7 were left (risks below). The Task 1 GIF and Task 9 GIF were read
+    by eye by the controller.
 
 ## Design row to GitHub issue
 
@@ -2409,7 +2643,152 @@ Decisions made during the S10 session:
   (risks 36 to 44); the pre-merge fixes M1 to M3.
 - Review outcomes are in the S10 evidence ("The reviews").
 
-## Interfaces now frozen for S11 to S12
+Rulings from the S11 plan (D1 to D16), as they landed in the code. The plan is
+`docs/superpowers/plans/2026-12-30-s11-container-modal-baseline.md`; its plan review
+(`.superpowers/sdd/s11-plan-review.md`, Sonnet) found 3 Critical and 15 Important and every one is
+answered in the plan. The plan states a cost if wrong for D2 and D3 only; the other lines give what
+the ruling does and where it lives.
+
+- D1 (PR split and order): five feature PRs, then the close-out, never stacked: PR 1 README and plan
+  (`Refs #18`), PR 2 container (`Closes #15`), PR 3 harness, vLLM runner and Modal helpers (`Refs
+  #14`), PR 4 the Modal app with the preflight and dry-run evidence (`Closes #14`), PR 5 the results
+  generator, the reported run and the README (`Closes #18`). Executed as planned (PRs #61, #62, #63,
+  #65, #66).
+- D2 (two environments, one container): vLLM 0.36.0 needs torch 2.14.0 and nanoserve uses 2.15.0, so
+  one Modal image holds two venvs and one GPU container runs the engines one after the other. Cost if
+  wrong (the plan's): a reader wanting one environment finds two; both stamps are in the JSON.
+- D3 (what nanoserve means on the A100): `NANOSERVE_DEVICE=cuda`, `NANOSERVE_ATTENTION_BACKEND=
+  triton`, `TRITON_DEFAULT_FP_FUSION=1`, bfloat16, `NANOSERVE_REQUIRE_CUDA=1` for CUDA test runs;
+  `server.engine.attention_backend == "triton"` is checked from `/health` before the sweep. Cost if
+  wrong (the plan's): if the Triton backend is slower than the reference on this GPU, the baseline is
+  still the shipped CUDA path, and the stamp says which backend ran. (The reference backend was not
+  run on the A100, so whether the kernel is faster than it there is unmeasured.)
+- D4 (harness): `run_sweep` takes `hardware`, `server_stamp`, `checkpoint_path`, `on_point` and
+  `resume`; a partial result is `<name>.partial.json` with `"complete": false`; `load_results`
+  rejects it; `headline_ratio` also compares `client_settings` and treats a field missing on both
+  sides as not comparable.
+- D5 (fixed-length workload): disjoint consecutive windows of exactly 213 token ids from the pinned
+  ShareGPT sample, re-encoded and checked, 219 output tokens with `ignore_eos`; the sizes are the
+  means of the committed Mac row (derived: 63771 / 300 = 212.6 and 65682 / 300 = 218.9); the run
+  checks that each point's token totals equal `num_ok` times the sizes (Ruling T3a).
+- D6 (Modal steps): read-only checks, then `fetch`, visit A, visit B, visit C, each announced by name
+  and waiting for a go-ahead; after each, `modal app list` and `modal container list` show nothing.
+- D7 (bfloat16 on CUDA, R11): bfloat16 cases in measure mode with no tolerance, gated on
+  `torch.cuda.is_bf16_supported(including_emulation=False)`; pinned from the A100 maxima by R11.
+- D8 (spend cap in code): `RATES`, `estimate_cost`, the ledger, `assert_within_cap`,
+  `timeout_seconds`; `retries=0`, a single container, explicit `cpu=8` and `memory=32768`.
+- D9 (checkpoints survive the container): the results Volume is committed after every point and
+  each engine; a failed engine returns what exists.
+- D10 (image layers and lock): dependency layers from the copied `pyproject.toml` and `uv.lock`; the
+  repository is cloned at run time; `sha256(uv.lock)` of the clone must equal the image's;
+  `NANOSERVE_GIT_COMMIT` is not set on Modal (it would make `git_dirty` null).
+- D11 (container): `python:3.12-slim`, `build-essential`, uv pinned by tag, `TORCH_INDEX` build arg
+  (CI passes the CPU index), `HOST=0.0.0.0`, a non-root user; compose with the `vllm/vllm-openai:
+  v0.36.0` image. The CUDA flavour is not built or run anywhere in S11.
+- D12 (not in S11): the `v0.1.0` tag and release media (S12); Gemma is not benchmarked.
+- D13 (vLLM stamp): dtype, `max_model_len`, `gpu_memory_utilization`, argv, the vLLM venv's torch and
+  CUDA, the logged KV capacity and `vllm_version` in `server.engine`; Modal `cpu`, `memory`, the GPU
+  name and the driver in `server.env`.
+- D14 (repo URL, risk 38): `scripts/repo_url.py: clone_url`; `scripts/kaggle_run.py` and
+  `bench/modal_app.py` derive the clone URL from `git remote get-url origin`.
+- D15 (README and GIF): PR 1 fixes the stale text with a GIF from the Mac row; PR 5 replaces it with
+  the A100 results and adds the Linux CUDA, Docker and Modal sections.
+- D16 (CI and byte-identical outputs): `--extra bench` in the `test` job, a `results` job, and
+  `make results-check` inside `make check`; the SVG has a fixed hash salt and no date. The CI `results`
+  job passed on Linux, so the SVG is checked byte for byte.
+
+Decisions made during the S11 session:
+
+- Sourav's own words, quoted from the ledger, the close-out brief and the plan (not rulings made on
+  his behalf):
+  - 2026-12-30: "yes proceed with s11 and 5 dollar modal spend is approved..also update the readme to
+    the latest stage..add a nice video gif as well...the modal account is localforindia one". The
+    Modal profile is `localforindia-10`; the $5 is the total for S11.
+  - 2026-12-30, on the commit trailer: "Yes, strike out the Sonnet 5.5. Co-authored with Claude is
+    fine." The trailer is now plain `Co-Authored-By: Claude <noreply@anthropic.com>`.
+  - On the Gemma dataset (S10, recorded in the S10 ledger and the S10 decisions above): "hf token",
+    then "1". S11 does not benchmark Gemma.
+  - 2026-12-31, on the plan: "yes ..please start the run now..around 5 dollar is there as free
+    credits" (the ledger reads it as approving the plan and the start; Modal runs only at Task 7, the
+    $5 cap and the per-run announcement stand).
+  - Each Modal step, asked by name with its resources and hard maximum: "yes" for the fetch
+    (about $0.14, first attempt); "go ahead with the fix" for the second fetch attempt; "yes" for
+    visit A (the preflight, about $1.27 at most); "yes" for visit B (the dry run, about $1.04 at
+    most); "ye" for visit C (the reported run, projected $1.55, hard maximum $2.21).
+  - Merges, each asked: PR #61 "yes go ahead"; PR #62 "ok"; PR #63 "yes go ahead"; PR #65 "yes";
+    PR #66 "yes" (after a /context). The merge of this close-out PR has not been asked yet.
+  - 2027-01-02, on the three close-out questions: "please proceed with your recommendations". Done:
+    the repository description states the measured result (risk 8); no `v0.1.0` tag (S12 owns it);
+    both Modal Volumes are kept; Sourav adds the `docker` and `results` jobs to the required checks.
+  - The standing rule of 2026-12-12 holds: no Opus subagent or review without asking Sourav first
+    ("donot use opus anywhere wihtout asking me going forward"; memory "no-opus-without-asking";
+    it overrides `~/.claude/CLAUDE.md`). Every implementer and reviewer in S11 was Sonnet at high
+    effort.
+- Every `Ruling` line in the session ledger and in the task context (made by the controller, the
+  main session, on Sourav's behalf unless a line above says otherwise), with what it costs if wrong
+  (the ledger's words where it has them; "(reading)" marks a cost the ledger does not state, which is
+  my reading of the ruling):
+  - P1 (pre-flight): the Mac GIF's tape uses `uv run python -c` on the committed JSON and no new
+    CLI, so PR 1 stays docs-only. Cost if wrong: a longer command on screen.
+  - P2: visits A and B run from the PR 4 branch commit pushed to `origin` (Modal clones it); the
+    reported run uses merged `main`. Cost if wrong: the preflight evidence is of a commit that
+    differs from `main` by the PR 4 diff only.
+  - T2a: the compose services are alternative profiles (one engine at a time), with matched
+    explicit values in one place (`bench/pins.py`). Cost if wrong: a reader must pick a profile.
+  - T3a: `check_fixed_len_totals` applies to the successful requests only (`num_ok` times the
+    sizes), because a saturated point legitimately times out; an all-failed point raises. Cost if
+    wrong: a point with failures is not checked for exactness (it is excluded from the headline
+    anyway, `num_failed` must be 0).
+  - T5a: `orchestrate` does not start vLLM when nanoserve failed (an unpaired result wastes GPU
+    time). Cost if wrong: Sourav must rerun vLLM separately.
+  - T5b: the bfloat16 tolerances are enforced by a test that fails when `PENDING_MEASUREMENT` is
+    non-empty and an A100 or vLLM result is committed under `bench/results` (PR 3 cannot require
+    pinned tolerances, since the A100 visit comes after it). Cost if wrong (reading): a pin could be
+    skipped until the first A100 result is committed, when the test fails.
+  - T6a (release path): `Ledger.release(label, reason)` offsets a reservation only when the run
+    provably failed before a GPU container billed time (no `started.json` on a readable Volume and a
+    client-side error class); entries are never deleted. Cost if wrong (reading): a released
+    reservation that did bill would understate the spend.
+  - T6b (approval in code): `--approved-usd X` is required and must be at least the computed
+    estimate; the entrypoint prints the estimate and the profile and refuses any profile but
+    `localforindia-10` unless `--profile-ok` names the active one. Cost if wrong (reading): a refused
+    command, not money.
+  - T6c: both sweeps run as subprocesses of the GPU function (`bench.run_ours`, `bench.run_vllm`), so
+    signals reach process groups; `--max-model-len` and `--gpu-memory-utilization` are passed
+    explicitly from `bench.pins`. Cost if wrong (reading): a settings drift between engines, which
+    `headline_ratio` now checks when both carry the values.
+  - T6d (environment): the nanoserve environment of D3, `/health` must say `triton`,
+    `NANOSERVE_GIT_COMMIT` unset on Modal. Cost if wrong (reading): a run on the wrong backend is stopped
+    before the sweep (review I3) instead of producing a baseline.
+  - T6e (image): two venvs, dependency layers from the lock, the clone at run time, two Volumes
+    (assets, results), no `HF_TOKEN` anywhere. Cost if wrong (reading): one rebuilt image.
+  - T6f (resources): `A100-40GB`, `retries=0`, one container, `cpu=8`, `memory=32768` MiB, the
+    timeout derived from the remaining budget; `fetch` on CPU with 16 GiB. Cost if wrong (reading):
+    a CPU-bound load generator would understate throughput; CPU use was not measured in S11.
+  - T6g: the preflight runs ten ordered checks (GPU, `nvidia-smi`, checkout, both torch builds,
+    `vllm --version`, the CUDA tests, the Qwen3 parity cases, the vLLM ready line, the GPU freed),
+    stopping at the first failure. Cost if wrong (reading): a later check's failure would show up
+    in a paid run instead.
+  - Controller ruling of round 2 (the image build failure): the fix was verified by the controller
+    (an offline render, six mutants and the tests) instead of a full subagent re-review, because it
+    was narrow and mechanically checked. Cost if wrong: another failed build (about $0).
+  - T7a: no second A100 visit re-confirms the bfloat16 pins, which rest on visit A and R11. Cost if
+    wrong: a later A100 run may need a retune.
+  - The reported plan (controller decision after visit B): 100 requests per point for both
+    workloads (it matches the Mac row and tightens the p95); the 45-minute hard timeout and the
+    $2.2124 reservation are unchanged; the projection was about 31 minutes (derived). Cost if wrong
+    (reading): the run could have reached the 45-minute hard timeout; it took 1346.9 s (about 22.4
+    minutes, derived), under the projection.
+  - T8a: no separate task review for Task 8; the PR 5 whole-branch review covers it. Cost if wrong:
+    a generator defect found later than a task review would have found it (none was found).
+  - Also recorded in the ledger without a number: the Task 5 known flaky test (`tests/test_sweep.py`
+    signal test, S09's risk 31 class, passed on rerun); Task 6's `max_containers=1` because the SDK
+    has no `concurrency_limit`; one function per plan (`run_both_dry`, `run_both_reported`) because a
+    function's timeout is fixed at declaration; the ledger kept under `~/.nanoserve` so a fresh clone
+    does not forget the spend.
+- Review outcomes are in the S11 evidence ("Mutants and reviews").
+
+## Interfaces now frozen for S12 to S13
 
 The sections below carry every earlier session's interfaces unchanged unless a line says an S08,
 S09 or S10 change; the S08 interfaces (the async engine, the HTTP contract, the examples, and the
@@ -3400,6 +3779,116 @@ roadmap's cross-session `scripts/kaggle_run.py` line (`--marker <cuda|bench>`, t
   `@pytest.mark.cuda`, the real-model ones also `parity`, and pass `device="cuda"`. Tolerance tables
   never hold `inf` (`tests/test_tolerance_tables.py`).
 
+The two-engine benchmark, the results document, the Modal runner and the container files, frozen in
+S11. The plan (`docs/superpowers/plans/2026-12-30-s11-container-modal-baseline.md`) and the code are
+the source. The roadmap's cross-session `bench` line (`compute_metrics`, the old schema) and its
+`scripts/kaggle_run.py` line are superseded by S09's and S10's blocks above and by what follows:
+
+- `bench.run_ours` flags added in S11 (they apply to both engines' CLIs through
+  `add_sweep_arguments`): `--engine {nanoserve,vllm}` (default `nanoserve`), `--hardware TEXT`,
+  `--stamp-json PATH` (an object with only `engine` and `env`, each an object or null),
+  `--workload {sharegpt,fixed_len}` with `--prompt-tokens INT` and `--output-tokens INT` (both
+  required for `fixed_len`, refused for `sharegpt`), `--resume`, `--overwrite`, and
+  `--checkpoint-dir PATH` (default `<out-dir>/.checkpoints`, which is git-ignored). Refusals, each
+  with exit 1 before anything starts: `--engine vllm` with `--serve`; `--engine vllm` with
+  `--stamp-json` but no `--hardware`, or with neither; `--stamp-json` with `--serve`; a bad stamp
+  file; a `fixed_len` size below 1. Without `--resume`, a checkpoint that holds points or is
+  unreadable is refused (the message names the file), and `--overwrite` discards it. With `--resume`
+  the run compares, in order and naming the first difference, engine, model, model label, hardware,
+  request, SLO, warmup, seed, workload (name, request count, hash), client settings, the client
+  commit, `server_env_overrides`, the server's dtype, backend, device, `max_model_len`,
+  `gpu_memory_utilization` and vLLM version, and the server env (commit, dirty flag, versions, GPU
+  name); a partial with a different run is refused. A `fixed_len` point is checked on arrival:
+  `total_prompt_tokens == num_ok * prompt_tokens` and `total_completion_tokens == num_ok *
+  output_tokens`, and a point whose requests all failed stops the run (Ruling T3a); the error names
+  the partial and `--resume`.
+- `bench.run_vllm`: `python -m bench.run_vllm --serve MODEL --venv-python PATH --hardware TEXT
+  [--max-model-len N] [--gpu-memory-utilization F] [--port P] [--startup-timeout S] [--server-log
+  PATH] [--env-json PATH]` plus every shared sweep flag; `--stamp-json`, `--base-url` and `--engine`
+  are not accepted. The defaults are `bench.pins.MAX_MODEL_LEN` (40960) and
+  `bench.pins.GPU_MEMORY_UTILIZATION` (0.9); the startup timeout is 900 s (`VLLM_STARTUP_TIMEOUT_S`,
+  whose comment still says "UNMEASURED": 116.19 s was measured at visit A, risk 60). The venv's vLLM
+  version must equal `bench.pins.VLLM_VERSION` or the run stops before vLLM starts; an existing
+  result file is refused without `--overwrite`; a port outside 1 to 65535 is refused. The stamp
+  (`server.engine`): `dtype` (the string `torch.bfloat16`, nanoserve's form; any other spelling gives
+  no ratio), `max_model_len`, `gpu_memory_utilization`, `argv`, `vllm_version`, `torch`, `torch_cuda`,
+  `kv_cache_tokens`, `kv_cache_gib`; `server.env`: `vllm`, `torch`, `torch_cuda` and the keys of
+  `--env-json` (it cannot replace those three). There is no `attention_backend` key, on purpose.
+  `serve_process` is the shared readiness and stop path (SIGTERM to the group, then SIGKILL).
+- Result JSON additions (`schema_version` stays 1): `client_settings` (`request_timeout_s`,
+  `health_interval_s`), `server_env_overrides` (an object for nanoserve, null for vLLM), `hardware`
+  from the caller for either engine, `engine` `vllm`, the `fixed_len` workload block (`name`,
+  `prompt_tokens`, `output_tokens`, `seed`, `source_sha256`, `num_items`, `workload_sha256`, plus the
+  dataset fields), and for a partial file `"complete": false` (a partial is named
+  `<result stem>.partial.json`, never matched as a result; `load_results` raises `ResultsError` for
+  it, so a partial in `bench/results` stops `make results`). File names:
+  `<engine>__<hardware slug>__<model label slug>__<workload>.json`, with `fixed-len` for the
+  fixed-length workload.
+- `bench.report.headline_ratio(ours, theirs) -> (ratio | None, reason)` compares, in order and
+  returning the first difference as the reason: `hardware` (unknown is refused), `workload.
+  workload_sha256`, `slo`, `request`, the list of rates, `seed`, `warmup`, `model_label` and
+  `client_settings` (a field missing on both sides is not comparable), then `server.engine.dtype`
+  (must be resolved on both sides and equal), and `server.engine.attention_backend`, `max_model_len`
+  and `gpu_memory_utilization`, each equal when both sides carry one. The ratio is the at-SLO
+  throughput of ours over theirs, not the peak. The reason strings are pinned in
+  `tests/test_report.py`.
+- `bench.report.render_results_md(results) -> str` writes `docs/RESULTS.md` (Headline with one
+  sentence per workload, the ShareGPT one first and named, the table with both at-SLO values, the
+  ratio and both peaks, and the bound note; SLO; Engines and settings; Sweeps; Failures; Plot; How
+  this was produced; Not compared). It refuses a partial (`refuse_partial`). `bench.plot.
+  render_plot(results, out_path)` writes `docs/figures/results.svg` (matplotlib, the `bench` extra,
+  imported inside functions; Okabe-Ito colours; fixed `svg.hashsalt`; no date). `scripts/make_results.py
+  [--check]`: exit 0 up to date or written, 1 stale or missing (`--check`), 2 unusable input (a
+  partial, or no results). `make results` writes both files; `make results-check` is part of `make
+  check` and of the CI `results` job. Run on the same JSON the bytes are the same, on the Mac and on
+  the Linux runner. The `<summary>` of each README sweep now ends with the workload title.
+- `bench/pins.py` (standard library only): `VLLM_VERSION` 0.36.0, `VLLM_IMAGE`, `NANOSERVE_TORCH`
+  2.15.0, `VLLM_TORCH` 2.14.0, `UV_IMAGE_TAG` 0.13.9, `GPU_MEMORY_UTILIZATION` 0.9,
+  `MAX_MODEL_LEN` 40960. `tests/test_container.py` keeps the Dockerfile and compose file equal to
+  them, and `python:3.12-slim` floats.
+- `bench/modal_helpers.py` (standard library only; no `modal`, no torch): `RATES`, `estimate_cost`,
+  `hourly_usd`, `Ledger(path)` with `reserve`, `settle`, `release`, `append`, `spent`, `remaining`
+  (entries are never deleted; kinds `spent`, `reserved`, `measured`, `released`; a damaged file raises
+  `LedgerError`), `assert_within_cap`, `CapError`, `timeout_seconds`, `plan_timeout_seconds`,
+  `parse_gpu_report`, `require_a100_40gb`, `WrongGpuError`, `sweep_plan("dry" | "reported")`,
+  `engine_argv`, `Runners`, `orchestrate`, `reserved_run`, `Stage`, `RunOutcome`. The plans: dry is
+  16 requests per point at 1 and inf req/s with warmup 2 for both workloads (20 minutes maximum);
+  reported is 100 requests per point, ShareGPT at 1, 2, 4, 8, 16 and inf and fixed length at 1, 4,
+  16 and inf, warmup 4, seed 0, request timeout 600 s, SLO TTFT 2000 ms and TPOT 200 ms, 45 minutes
+  maximum, fixed-length sizes 213 and 219, `cpu=8`, `memory=32768` MiB. `DEFAULT_CAP_USD` is 5.0:
+  the cap applies to cumulative spend in the ledger file, so a new approval for S13 or later means a
+  decision about that file and constant.
+- `bench/modal_app.py` entrypoints (run from the repository root, with the expected profile active
+  and no `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET` set; the docstring at the top is the runbook):
+  `modal run bench/modal_app.py::fetch --commit <40-hex> --approved-usd X`, `::preflight`, and `::main
+  --plan dry|reported`, each with `--profile-ok NAME`; `preflight` and `main` also take `--out-dir`. Refusals, each
+  tested and each before any spend: no `--approved-usd`; NaN, infinite or negative; below the
+  entrypoint's own estimate; past the cap (spent plus reserved); active profile not
+  `localforindia-10` (the override needs both the environment variable `NANOSERVE_MODAL_PROFILE_OK`,
+  checked at import, and `--profile-ok`, checked at launch, each naming the active profile); a token
+  in the environment; a commit that is not 40 lowercase hex characters; a plan that is not dry or
+  reported; an output directory inside `bench/results`; a `reported` run when the local tree is not
+  at the commit or has tracked changes. Inside the container: a missing or wrong `launch_token`,
+  an approval below the function's own estimate, a second attempt of the same label (a
+  `started.json` is already on the Volume), a GPU that is not exactly `NVIDIA A100-SXM4-40GB`
+  (checked before the clone), and a backend other than `triton` in `/health`. Results come back to
+  `artifacts/modal/results/<label>`, never to `bench/results/`, and each file is checked against the
+  run's `manifest.json`.
+- The two Volumes, both kept: `nanoserve-bench-results` (`/results/<label>/...`) and
+  `nanoserve-bench-assets`. The ledger is `~/.nanoserve/modal-ledger.json`.
+- Container files: `Dockerfile` (CPU flavour built in CI with `--build-arg TORCH_INDEX=<cpu index>`;
+  `HOST=0.0.0.0`, `MODEL_DIR=/models`, uid 10001), `docker-compose.yml` (profiles `nanoserve` and
+  `vllm`, one engine at a time, `GPU_MEMORY_UTILIZATION` and `MAX_MODEL_LEN` from `bench/pins.py`),
+  `.dockerignore` (lists `.env`, `.env.*`, `.git`, `models/`, `artifacts/`), `make docker-build` and
+  `make docker-config`.
+- `scripts/repo_url.py`: `clone_url(remote_url)`, `origin_clone_url(repo_root)`, `CLONE_URL_RE`
+  (use `fullmatch`), `RepoUrlError`; no message echoes the remote. `scripts/kaggle_run.py` no longer
+  has a `REPO_URL` constant. `scripts/render_modal_image.py` prints the Dockerfile the Modal client
+  would send (run it with the client's Python before any image build).
+- The bfloat16 CUDA cases (`tests/test_triton_paged.py`, `tests/test_cuda_parity.py`) skip on a GPU
+  without native bfloat16, gated on `torch.cuda.is_bf16_supported(including_emulation=False)`;
+  the pinned tables are in the S11 evidence.
+
 Test helpers (later sessions may reuse them):
 
 - `tests/tiny_model.py`: `TINY_DIMS` (vocab 97, hidden 48, intermediate 80, 5 layers, 6 query
@@ -3595,9 +4084,13 @@ Scripts and test helpers from S02 and S03:
    `dev` extra lists it too. S10 resolved this for Kaggle (the kernel installs the lock's other
    packages, then the CUDA torch, checks the build, and sets `NANOSERVE_REQUIRE_CUDA=1`; see "Earlier
    to-dos that S10 resolved"); S11's Modal and container images still need the same steps.
+   S11 resolved it for Modal (see "Earlier to-dos that S11 resolved"); the CUDA flavour of the
+   Dockerfile was never built (risk 64).
 2. `vllm` is not in the lock. Linux and macOS resolve the same torch (2.15.0, `+cpu` on Linux),
    numpy, transformers, and fastapi. S11 must install the pinned vLLM inside its own Modal image,
-   or as an extra behind `[tool.uv] conflicts` with its own CUDA torch index.
+   or as an extra behind `[tool.uv] conflicts` with its own CUDA torch index. S11 resolved it:
+   vLLM 0.36.0 lives in its own venv in the Modal image and in the compose image, pinned in
+   `bench/pins.py`; the lock is unchanged.
 3. A command-line `-m` replaces the `-m 'not parity'` in pytest `addopts`, so every command must
    spell out `not parity` itself (the Makefile targets and CI do).
 4. Issue-body polish is deferred to each session's plan: #20 lacks the GPU logit-tolerance gate;
@@ -3613,7 +4106,9 @@ Scripts and test helpers from S02 and S03:
 7. The four gitleaks rule tests are skipped in CI (the `test` job has no gitleaks binary). They run
    locally through `make test` and `make check` when gitleaks is installed.
 8. S11 to-do: once measured A100 results exist, update the repo description from "Benchmarks
-   against vLLM are planned" to wording that states the measured result.
+   against vLLM are planned" to wording that states the measured result. Done on 2027-01-02 (S11):
+   the description states the
+   9.0% ShareGPT result and its bound.
 9. Slot values are not bounds-checked in `KVCache.write`, `KVCache.gather`, or attention (R8). An
    out-of-range slot can fail during the copy and leave the pool partly written. Callers must
    build slots from a `BlockTable`.
@@ -3758,7 +4253,8 @@ Risks 27 to 35 are new in S09 (27 is the batch scaling seen in the first measure
     that had finished; the real run took 81.7 min with no checkpoint. To-do: write each point as it
     finishes and add a resume flag that skips the points a partial file already holds (the workload
     slices are disjoint and seeded, so a resumed point sees the same prompts). S11 needs it for
-    Modal, where an interrupted run costs money.
+    Modal, where an interrupted run costs money. Resolved in S11: a partial file per point,
+    `--resume`, and a Volume commit after every point.
 29. The per-request timeout decides how an overloaded point fails. The 600 s default is a chosen
     bound (D12). At inf the point lasted 600.03 s because the 57 failed requests hit that bound, so
     its duration, `num_ok`, throughput and p95 TTFT are a property of the cutoff as much as of the
@@ -3766,7 +4262,8 @@ Risks 27 to 35 are new in S09 (27 is the batch scaling seen in the first measure
     the point is defined, not a measurement). The value is recorded in
     `client_settings.request_timeout_s`, but `headline_ratio` does not compare `client_settings`
     (found reading `bench/report.py` for this close-out), so S11 must either run both engines with
-    the same timeout and say so, or add the field to the comparison.
+    the same timeout and say so, or add the field to the comparison. Resolved in S11:
+    `headline_ratio` compares `client_settings`, and both engines ran with the 600 s timeout.
 30. CI time. The `test` job took 3 min 25 s on `main` before S09 and 3 min 30 s to 3 min 41 s after
     (S09 close-out State section), with one run at 6 min 23 s (`ebf213c`). `tests/test_sweep.py`
     takes 36.7 s on the Mac (ledger) and `tests/test_harness.py` 9.8 s, because they start real
@@ -3794,7 +4291,8 @@ Risks 27 to 35 are new in S09 (27 is the batch scaling seen in the first measure
     on the real file). The
     sample is taken once, before the server starts (`prepare` runs before the model loads), so the
     peak does not overlap the model load. A host with little memory (a small Kaggle or Modal
-    container) should be checked before the first run there.
+    container) should be checked before the first run there. S11: the Modal function had 32768
+    MiB and the ShareGPT sample loaded and ran; the peak was not measured.
 33. The KV pool sizing (risk 16) now has a measurement. On this Mac the pool of 1053 blocks
     (`kv_budget_bytes` 2147483648, `gpu_memory_utilization` 0.9) was full at the inf point:
     `kv_pool_used_max` 1.0 with `num_running_max` 93, below `max_num_seqs` 128, and
@@ -3828,7 +4326,8 @@ left on purpose, plus what the T4 runs showed). None blocks S11:
     controller's note); no test here clones through the redirect. A fork or a renamed remote would
     give a commit the clone may not hold, and the kernel would fail at `git checkout` with exit 6
     after the queue wait. Derive the URL from `git remote get-url origin` when PR #58's link move
-    lands or in S11 (final review M4).
+    lands or in S11 (final review M4). Resolved in S11 for `scripts/kaggle_run.py` and
+    `bench/modal_app.py` (`scripts/repo_url.py`); the link text awaits a new link PR (to-do 6).
 39. `--timeout-min` has a lower bound (10) and no upper bound: Kaggle's session maximum was not
     measured or cited, and `FACTS.md` section 0 forbids a guess. `_wait` keeps polling to its
     deadline if the status command fails every time (a bad token is caught earlier, by the push).
@@ -3860,6 +4359,128 @@ left on purpose, plus what the T4 runs showed). None blocks S11:
     hidden entry is 2.726e4 against 65504 (about 2.4 times below, derived), and the probe does not
     look at the layers in between (Ruling P1). The float32 route exists (`T4_DTYPE`,
     `default_dtype("cuda")`); a later float16 run on other hardware should check the same figure.
+
+Risks 47 to 66 are new in S11 (the deferred minors of the task reviews and the final review, the
+unverified parts of the Modal runner, and what the A100 visits showed). None blocks S12. Every
+`minor (deferred)` line of the ledger is in one of them:
+
+47. The `started.json` guard is check-then-write. Modal shows a commit to another container only
+    after its `reload()` and has no exclusive create, so two containers that both reload before
+    either commits both see no marker and both run. `max_containers=1` bounds it, and it did not
+    happen in S11. A first attempt preempted before its first commit (seconds) leaves no marker, so
+    its re-run would run in full. A write-then-check with a unique file (`started-<uuid>`, commit,
+    reload, refuse on any other) would close it (re-review of Task 6).
+48. `launch_token` is a sha256 prefix of public inputs (kind, commit, label, approved amount): an
+    accident guard, not authentication. Anyone who reads `bench/modal_app.py` can compute it and call
+    `run_both_reported` directly with a fresh label and any `spent_usd`, bypassing the ledger and the
+    cap check. Each such call is bounded by its own timeout (at most about $2.21) and one marker per
+    label, but not in number; the hard limit is the workspace's own billing (the spend limit Sourav
+    sets in the Modal dashboard).
+49. There is no reconcile tool for a stale reservation: a run killed mid-call keeps its reservation
+    in full, and the fix today is to edit `~/.nanoserve/modal-ledger.json` by hand (entries are
+    otherwise never rewritten). The cap is `DEFAULT_CAP_USD` 5.0 over the whole file, so S13 onward
+    need a decision about whether the $2.0177 already counted is carried or a new file starts. The
+    ledger follows `HOME` (do not run under another `HOME`, or with `NANOSERVE_MODAL_TESTING=1`
+    set, which lets `NANOSERVE_MODAL_LEDGER` move it), and the lock file
+    `modal-ledger.json.lock` is created with the default umask (the ledger itself is 0600).
+50. The ledger can under-count. The startup and teardown allowance is a chosen 120 s against a
+    `startup_timeout` of 300 s; `cpu` and `memory` have no limits, so bursts above the request are
+    billed and only the allowance and the margin cover them (a CPU limit would throttle the load
+    generator, a memory limit could kill vLLM); the build allowance of 20 minutes is re-added on
+    every `fetch` settle. In S11 the ledger
+    was above Modal's own figure ($2.0177 against $1.84 of Ephemeral Apps), and the estimates left
+    no room to repeat any GPU visit inside the $5 (margin $0.3437 with each visit at its maximum).
+51. Release and refusal paths. `_after_failure` decides a release by the exception's class name
+    (`RELEASE_SAFE_ERRORS`) and allows it when the Volume state is "unknown" (unreadable); it should
+    require "absent". `check_call` refuses inside the container after the container started (a small
+    billed start), and the client then releases the whole reservation (`RefusedError` is
+    whitelisted): reachable only when the entrypoint and the container disagree, a few cents.
+    `check_backend` does not drain `proc.stdout` while it waits up to 360 s for `/health`: the
+    server's output goes to its own log, so the pipe should not fill, but a chatty runner would block
+    before the sweep.
+52. The profile check reads `modal.config._profile`, a private name (the one `modal profile
+    current` uses; Modal 1.6.4 has no public accessor). Importing `bench/modal_app.py` needs the
+    right profile, so `modal run ... --help` under another profile is refused too. The refusal text
+    at import advises `--profile-ok`, which cannot be passed at import (the README says both are
+    needed). Two mutants survive the tests: `active_profile()` falling back to the expected profile
+    when `_profile` is missing, and removing `directory.chmod(0o700)`.
+53. The image is reproducible only as far as its inputs are pinned. `pyproject.toml` is copied into
+    the image but only `uv.lock` is hash-checked against the clone; the vLLM venv's transitive
+    dependencies are not recorded (no `uv pip freeze` of either venv is in a result); an unpushed
+    local commit is not detected locally (Modal clones `origin`); `uv pip install -e .` downloads
+    `hatchling` from PyPI inside the GPU container, billed at GPU rates for seconds; Modal's base
+    image depends on the workspace's builder version (bookworm on 2025.06, trixie on 2026.10 in the
+    offline render); `uv==0.13.9` is installed with `pip`, not from the pinned uv image.
+54. Preemption is bounded, not prevented: the guard makes a re-run cost one container start, but the
+    first attempt's lost time is billed and the ledger estimates it from `progress.json` and the
+    local clock. The entrypoints do not expose `--resume` (`engine_argv` has it): after a failed run
+    the partials are read with `modal volume get` and a resumed run would need a new label and a
+    flag. The entrypoints' download from the Volume worked at all three GPU visits.
+55. The nanoserve result JSON has no Modal `cpu` and `memory`: `bench.run_ours --serve` has no
+    `--env-json` and refuses `--stamp-json` with `--serve`. The vLLM files carry them in `server.env`
+    (8 CPUs, 32768 MiB) and `env.json` on the results Volume carries them for both.
+56. Chosen, not measured: `PREFLIGHT_MAX_MINUTES` 25, `FETCH_MAX_MINUTES` 15, `IMAGE_BUILD_MINUTES`
+    20 (the build took 127.7 s), `OVERHEAD_MINUTES` 2, `startup_timeout` 300 s, the `/health` wait
+    of 360 s, the preflight's per-command bounds (1485 s in all), `RUNNER_KILL_GRACE_S` 60 (it must exceed `bench.run_ours.
+    KILL_GRACE_S` 30), the GPU-free bound 1024 MiB with a 60 s wait (the reading was 0 MiB after each
+    visit), and the request timeout 600 s.
+57. Checkpoint and resume minors (`bench/sweep.py`, `bench/run_ours.py`): a hand-edited partial
+    whose `points` is not a list raises an uncaught `TypeError` in `refuse_to_clobber` (use
+    `isinstance(points, list)`); the refusal text says "remove the file" or `--resume` and does not
+    mention `--overwrite`, which also works; a finished run leaves its last partial, so once the
+    final file is removed (for example by a Volume download that clears finals) a same-name rerun is
+    refused until `--resume`, `--overwrite` or deleting the partial; `--overwrite` without `--resume`
+    discards a partial's points with no notice (`make bench-tiny` passes `--overwrite` by habit);
+    the checkpoint write has no `fsync` (a zero-length partial is refused on resume); `*.partial.json`
+    placed in `bench/results` crashes `load_results` by design, so copy finals only.
+58. `bench.sweep` and `bench.run_ours` import torch through `nanoserve` (predates S11, despite the
+    client side's rule). `headline_ratio` treats a value that only one side carries, or neither, as
+    comparable for `attention_backend`, `max_model_len` and `gpu_memory_utilization` (recorded in a
+    comment and a test); today both values are present in all four files.
+59. `bench/run_vllm.py` minors: `_DTYPE` scans the whole log, unanchored (it read the real 0.36.0 log
+    correctly at visit A); the child inherits `VLLM_*`, `PYTHONPATH` and `VIRTUAL_ENV` from the
+    parent; stop signals only the process group (the GPU read 0 MiB after each stop, which is the
+    evidence); the KV capacity is best effort and is null when its lines differ; if a
+    `--served-model-name` style flag is added, the early result-file name could drift from
+    `run_sweep`'s; vLLM binds `0.0.0.0`; `serve_process` waits synchronously, so
+    nothing else runs on the event loop during the start.
+60. The comment at `VLLM_STARTUP_TIMEOUT_S` in `bench/run_vllm.py` still says the measured start time
+    is UNMEASURED; it was 116.19 s at visit A. The constant (900 s) is a chosen bound.
+61. `bench/modal_helpers.py` minors: a failing `stop_nanoserve` is dropped when a `BaseException`
+    leaves the run (the outcome is not returned); `on_stage` raising inside a `finally` can mask the
+    original error (in the container it cannot reach the local ledger); `BF16_TABLES` in
+    `tests/test_tolerance_tables.py` is a hand-written list (a name-pattern scan would close it);
+    `fcntl` is imported at the top (POSIX only); the literal-bound scan of the CUDA tests is
+    float-only; the vLLM pre-start cap check equals the first check unless the clock disagrees with
+    the stages (three equivalent mutants; kept as defence in depth).
+62. A known flaky test: `tests/test_sweep.py::test_a_signal_to_uv_run_and_its_python_child_at_once_
+    stops_the_server[term]` failed once in Task 5's first `make check` ("Signal 15 ignored due to
+    race condition", the class of risk 31) and passed three times when rerun alone and in the next full run.
+63. Container test nits. `test_model_volume_is_the_model_dir_and_writable` finds the chown with
+    `model_dir in r and "chown" in r` in one `RUN`, so a mutant that drops `/models` from the
+    `chown` list but keeps `mkdir -p /models` passes; `.env.example` lists
+    `NANOSERVE_GPU_MEMORY_UTILIZATION`, which compose does not read, and does not list
+    `GPU_MEMORY_UTILIZATION` and `MAX_MODEL_LEN`, which it does;
+    `python:3.12-slim` floats.
+64. Not built, not run: the CUDA flavour of the Dockerfile (cu132 default), the `vllm/vllm-openai:
+    v0.36.0` image and the compose `vllm` service, whose `--model X` flag form for 0.36.0 is
+    unverified; the container's `HEALTHCHECK` and server entrypoint with a model; a driver note for
+    CUDA 13.2, which Task 2's review asked for in the README (this close-out did not check that it
+    exists). The CI `docker` job builds and imports the CPU flavour only.
+65. README and document minors: the hand-written paragraph after the results GIF ("highest rate
+    swept", "16 req/s", "inf req/s") is checked by neither `readme_sync --check` nor `make_results
+    --check` and goes stale silently if a result file is replaced (final review M6);
+    `docs/media/results-mac.gif` (201,978 B) and its tape are unreferenced (M7; decide in S12);
+    `SPEC.md` (lines 11 and 147) and `FACTS.md` (line 32) keep the design template "at equal p95
+    TTFT", which the generated sentence replaced with "under the same p95 TTFT limit", and this
+    file's S09 decisions quote the old template; the Linux CUDA commands of the README and the
+    Docker build were not run for the PR (see the evidence).
+66. Only `max_model_len` and `gpu_memory_utilization` are matched between the engines. Every other
+    setting is the engine's own default: vLLM's scheduler limits, CUDA graphs and prefix caching
+    (on), and nanoserve's `max_num_seqs` 128 and `max_num_batched_tokens` 8192. nanoserve's highest
+    running count was 100, so its limit did not bind (from the JSON). The KV capacities each engine
+    logged differ in kind: 19,739 blocks of 16 tokens (315,824 tokens, derived) against 312,832
+    tokens.
 
 New to-dos from S02, by session:
 
@@ -4524,113 +5145,208 @@ Earlier to-dos that S10 resolved:
 - Still open: S08 to-do 1 (risk 17, the flaky `test_runner_matches_paged_runner_and_hf`; S10 changed
   `tests/test_model_runner.py` and did not need to touch the bound).
 
+New to-dos from S11, by session:
+
+1. S12 (docs, figures, explainer media, release v0.1.0):
+   - The `v0.1.0` tag and release (with MP4s) are S12's; S11 made no tag (Sourav: "please proceed
+     with your recommendations", 2027-01-02). Issue #18's text says "Tag `v0.1.0` follows this
+     issue"; issue #17's acceptance criteria say the release is published with MP4s. Ask Sourav
+     before tagging.
+   - Every number in `docs/ARCHITECTURE.md`, the figures and the release notes comes from
+     `docs/RESULTS.md`, the JSON or this file, and the headline carries its bound: 9.0% and 6.7% are
+     upper bounds for the sweep, because vLLM's best point is the highest rate swept. Do not state a
+     cause for the gap: none is established.
+   - `make results` owns `docs/figures/results.svg` (and `docs/RESULTS.md`); `gen_figures.py` writes
+     `docs/figures/<stem>-<n>.png`, so they do not collide, but do not delete or hand-edit the SVG.
+   - Decide about `docs/media/results-mac.gif` and its tape (risk 65), the "at equal p95 TTFT"
+     template in `SPEC.md` and `FACTS.md`, and the README's hand-written paragraph after the
+     results GIF (risk 65).
+   - The link move (PR #58) is stale: see to-do 6.
+2. S13 (profile first, tensorized batch preparation):
+   - No cause for the throughput gap is established (no profile was taken). The A100 facts to start
+     from, all from `docs/RESULTS.md` or the JSON: on ShareGPT, nanoserve's TPOT p50 is 30.4 ms at
+     1 req/s (9 running at most), 82.1 ms at 4 req/s (64 running), 71.5 ms at 16 req/s and 51.1 ms at
+     inf, against vLLM's 2.5 ms, 2.8 ms, 3.2 ms and 4.8 ms at the same rates; nanoserve's KV pool was
+     used at most 5.9% and it had 0 preemptions at every point, so memory pressure is not what limits
+     it on this workload. Risk 27 (the batch scaling seen on MPS) is the same question on a different
+     machine; S13 profiles first, before changing anything.
+   - The Kaggle `bench` marker stays refused; S13's own runs on Modal need Sourav's approval each time.
+   - Pooled run-to-run variance is not measured: each point is one run of 100 requests with one seed
+     (risk 35 stands), so the baseline has no error bar. Repeat runs cost money (a reported run was
+     $1.1508 counted); ask first.
+   - vLLM's throughput at the 2000 ms limit is not measured: its p95 TTFT was at most 382.8 ms at
+     every rate, and its highest rate swept was `inf`, a burst of 100 requests that lasted 3.26 s
+     (ShareGPT). To measure it, add finite rates above 16 req/s to the reported plan
+     (`_PLAN_SETTINGS["reported"]` in `bench/modal_helpers.py`) and rerun.
+   - The bfloat16 tolerances rest on one A100 visit (Ruling T7a). The first later A100 run of the
+     `cuda` selection re-confirms them; retune by R11 if a maximum moved.
+   - The preflight's `measures` field keeps only the last value per measurement name, so it can show
+     0.0 where the junit files hold a nonzero maximum. Make it keep the maximum and the count per
+     name (`parse_junit_measures` and `self.measures.update(...)` in `bench/modal_app.py`), and read
+     the junit files until then.
+3. S19 (consolidated A100 run; tag v0.2.0) and any later Modal use:
+   - Read the Modal facts in the S11 evidence first. Every paid step is announced by name with its
+     resources, estimate and hard maximum, and waits for Sourav; `--approved-usd` at least the
+     entrypoint's estimate; run from a clean checkout of the commit on `origin`, with the profile
+     `localforindia-10` (or the override in the README) and no token in the environment.
+   - The $5 of S11 is counted in `~/.nanoserve/modal-ledger.json` ($2.0177 of it; remaining $2.9823).
+     A new approval needs a decision about that file and about `DEFAULT_CAP_USD` (risk 49).
+   - Render the Dockerfile offline (`scripts/render_modal_image.py`) before any image that changes
+     (a changed `uv.lock` or `image_commands()` rebuilds it; the last build took 127.7 s).
+   - In S11 the ledger's total ($2.0177) stayed above Modal's figure ($1.84 of Ephemeral Apps); read
+     `modal billing` after each visit anyway (risk 50).
+4. Container (a session with a CUDA Linux machine, or a Modal visit): the CUDA flavour of the
+   Dockerfile and the `vllm/vllm-openai:v0.36.0` image have never been built or run (risk 64). Build
+   and run both before the README says more than it does now.
+5. Required checks (Sourav's action): add the `docker` job (PR #62) and the `results` job (PR #66) to
+   the branch protection's required checks. Both ran green on PR #66 (all six checks).
+6. Repository address: PR #58 ("docs: point links at the daharalabs organization") is open and stale.
+   The repository is `dahara-ai-labs/nanoserve`; `origin` in this checkout, `scripts/readme_sync.REPO`
+   and the README links still say `sourav-dhar/nanoserve`, which redirects. Redo the link move (close
+   #58 and open a new PR) when Sourav wants it. Risk 38 is otherwise resolved.
+7. Cleanup, any session that touches these files: risks 47 to 66.
+
+Earlier to-dos that S11 resolved:
+
+- Risk 1 (GPU hosts got a CPU torch): resolved for Modal. The image installs `uv export --frozen
+  --extra dev --extra triton --no-hashes --no-emit-project` minus the torch lines, then torch 2.15.0
+  from the cu132 index, and a build check asserts a CUDA build, `sm_80` and the version string;
+  the preflight ran the CUDA tests with `NANOSERVE_REQUIRE_CUDA=1`. It stays open for the CUDA flavour
+  of the Dockerfile, which was never built (risk 64).
+- Risk 2 (vLLM is not in the lock): resolved. vLLM lives in its own venv in the Modal image
+  (`vllm==0.36.0`, torch 2.14.0+cu130) and in the compose image `vllm/vllm-openai:v0.36.0`; the pins
+  are in `bench/pins.py`, and the lock is unchanged.
+- Risk 8 (the repository description): resolved on 2027-01-02 (Sourav's "please proceed with your
+  recommendations"): the description states the measured result and its bound.
+- Risk 28 (results written only at the end): resolved. Each point is written to a partial file as it
+  finishes, `--resume` keeps the finished points of a comparable run, and the Modal function commits
+  the Volume after every point.
+- Risk 29 (the per-request timeout): resolved. `headline_ratio` compares `client_settings`; both
+  engines ran with the same 600 s timeout; every point of the A100 run has 0 failed requests, so the
+  timeout did not decide any point.
+- Risk 32 (`sample_sharegpt` memory): narrowed. The Modal function had 32768 MiB and ran the
+  ShareGPT sample without failing; the peak was not measured.
+- Risk 38 (`REPO_URL` a constant): resolved for `scripts/kaggle_run.py` and `bench/modal_app.py`,
+  which derive the clone URL from `origin` (`scripts/repo_url.py`). The link text in the README and
+  `readme_sync.REPO` still awaits a new link PR (to-do 6).
+- S02 to-do 7 (compare the Modal device name with `PINNED_BANDWIDTH_GBPS`): done. A test asserts that
+  `EXPECTED_GPU_NAME` without its "NVIDIA " prefix is a key of `PINNED_BANDWIDTH_GBPS`, and the
+  preflight read exactly `NVIDIA A100-SXM4-40GB`.
+- S09 to-do 3 (the vLLM runner, the fixed-length workload, the plot, `docs/RESULTS.md`,
+  checkpointing, the timeout, `HOST=0.0.0.0` in the container): done. `NANOSERVE_GIT_COMMIT` is a
+  build arg of the Dockerfile and is deliberately not set on Modal (the clone's `.git` gives the
+  commit and the clean flag). The roadmap's stale `bench` line got a note in this PR.
+- S10 to-do 1 (bfloat16 on the A100, the CUDA torch in the image, the fusion flag, the backend
+  variable): done; the tolerances are pinned (S11 evidence).
+- Design section 3's "$2.10/h" and the design, roadmap and `.env.example` text that names the Modal
+  profile `sanitdhar`: annotated in this PR (superseded on 2026-12-30 by `localforindia-10`).
+- Still open: risk 4 (issue-body polish; this close-out did not re-read the issue bodies), risk 17
+  (the flaky `test_runner_matches_paged_runner_and_hf`), and the to-dos of S12 onward above.
+
 ## Next session
 
-S11: the container, the Modal runner and the A100 baseline (roadmap row S11, design section 7 rows
-#13 (Modal benchmark runner), #14 (container) and #17 (baseline results)). By the rule "row N is
-issue N+1" in "Design row to GitHub issue" that is issues #14, #15 and #18 (derived; check with
-`gh issue view` before the plan, as earlier sessions did). The roadmap row's files are
-`Dockerfile`, `docker-compose.yml`, `bench/modal_app.py` and `docs/RESULTS.md`, and the design adds
-`bench/run_vllm.py`, the fixed-length workload and the plot (S09 to-do 3). Its gates: a pinned vLLM
-version (not `latest`); one Modal run for both engines on the same A100-40GB (a go-ahead from
-Sourav first, under 5 dollars expected); `docs/RESULTS.md` and the README tables regenerated from
-the JSON, byte-identical when re-run. Compute: Modal under the profile `sanitdhar`
-(`MODAL_PROFILE=sanitdhar`, design section 12), with a workspace spend limit set before the first
-run (design section 3; the amount is Sourav's call) and his $5 run approval asked first (the
-compute policy in memory). "No Modal in S10" ends here. The roadmap lists three issues, so expect
-more than one PR; the S11 plan decides the split, as S02, S03, S06, S08, S09 and S10 did.
+S12: docs, figures and explainer media, then the `v0.1.0` release (roadmap row S12: `docs/ARCHITECTURE.md`,
+`gen_figures.py`, `docs/figures/*`, `docs/media/scenes/*.py`; gates: every `[[fig:]]` embedded, Manim
+GIFs for paged KV and continuous batching, release `v0.1.0` with MP4s; compute: the Mac). By the
+row rule in "Design row to GitHub issue" it is issue #17, "[S12] Docs" (checked with `gh issue
+view 17` on 2027-01-02: open; its acceptance criteria are figures render, every `[[fig:]]` has an
+embedded image, links check, the Manim GIFs exist, and release `v0.1.0` is published with MP4s).
+Design section 7 row 16 says each scene is kept as an HTML comment with the rendered image embedded
+below it, sidenotes become blockquote notes, and figures render with Gemini when `GEMINI_API_KEY`
+is available and otherwise are drawn by hand under the STYLE.md color grammar; design section 12
+says the Manim scenes render to GIF inline in the README and MP4 on the GitHub release (the README
+embeds the GIF and links the MP4). Expect one or two PRs; the S12 plan decides the split, as every
+session since S02 has done.
 
-First read this file, the S11 row of the roadmap, design section 7 rows #13, #14 and #17 and
-sections 3, 6 and 12, `FACTS.md` section 0 (no number that was not measured), the to-dos for S11
-below (S09 to-do 3 and S10 to-do 1), risks 1, 2, 8, 29 and 38, `bench/` (the harness the Modal
-runner drives: `bench.harness`, `bench.sweep`, `bench.report`), `scripts/kaggle_run.py`'s generated
-`run.py` (the install sequence that worked on a CUDA host), and the S09 and S10 interfaces in this
-file. Then write the S11 plan with `superpowers:writing-plans`.
+First read this file, the S12 row of the roadmap, design section 7 row 16, section 12 (README and
+media) and `STYLE.md` (the figure grammar and the writing voice), `FACTS.md` section 0, the to-dos
+for S12 above (S11 to-do 1), the S11 evidence (the measured baseline and the Modal facts), risks 47
+to 66, and `docs/RESULTS.md`. Then write the S12 plan with `superpowers:writing-plans`.
 
-Starting facts from S10 (verified in the merged code or the evidence above):
+What S12 needs from S11 (verified in the merged code and in `docs/RESULTS.md` on 2027-01-02):
 
-- `attention_backend="triton"` works on a CUDA host with Triton: set `NANOSERVE_ATTENTION_BACKEND=
-  triton` (and `NANOSERVE_DEVICE=cuda`); the server's `/health` stamps the backend in `engine`. Only
-  float16 and float32 were run on the T4; bfloat16 through the kernel was not (D11), and
-  `default_dtype("cuda")` is bfloat16 on hardware with native support, so the A100 run is the first
-  bfloat16 CUDA run.
-- The T4 golden ids (`tests/golden/*.cuda.float16.json`) gate the reference path on CUDA. The Triton
-  backend's ids matched them in full on the T4 (5 of 5 Qwen3 cases, 6 of 6 Gemma 3 cases); that is
-  reported, not asserted.
-- The kernel is correct and unmeasured for speed: S10 measured parity, register use and spills
-  (S10 evidence), no timings. A `bench` run on Kaggle is refused (S13's); the T4 is for tests.
-- From S09, still true: the Mac row exists (Qwen3-0.6B on the Apple M6 GPU, bfloat16, the reference
-  backend; `bench/results/nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json`), `make bench`
-  and `make bench-tiny` run the harness (`bench-tiny` needs no network or weights), and `/health`
-  returns `kv`, `engine` (with `attention_backend`, `device`, `dtype`, `num_kv_blocks`,
-  `kv_budget_bytes`) and `env` (with `git_commit` and `git_dirty`), stamped once on the server, so on
-  CUDA the context opens there.
-- Kaggle runs can queue for hours, and every run is of a committed and pushed branch (`make
-  kaggle-cuda BRANCH=...`). The CUDA suite on the T4: 286 passed and 2 skipped, `cuda-parity` 10
-  passed, `smoke` exit 0.
+- The baseline exists and is generated. `docs/RESULTS.md` and `docs/figures/results.svg` come from
+  `make results` (byte-identical on a re-run, checked in CI on Linux); the README results block comes
+  from `scripts/readme_sync.py`. The four A100 JSON files in `bench/results/` are the source of every
+  number. The headline: on ShareGPT nanoserve reached 9.0% of vLLM 0.36.0's output throughput under
+  the same p95 TTFT limit of 2000 ms (539.0 tok/s at 16 req/s against 5982.1 tok/s at inf req/s);
+  on the fixed-length workload 6.7% (918.0 against 13605.0). Both are upper bounds for the sweep
+  (vLLM's best point is the highest rate swept), and no cause for the gap is established. Write
+  exactly that, with the bound; do not explain the gap.
+- The media that exist: `docs/media/results.gif` (the A100 headline, recorded by VHS from
+  `docs/media/tapes/results.tape`), `docs/media/stream.gif` (S08), and the unreferenced
+  `docs/media/results-mac.gif` with its tape (risk 65: keep or delete). `docs/figures/` holds only
+  `results.svg`.
+- No release exists and no tag. Sourav decided on 2027-01-02 that S12 owns `v0.1.0`; the release
+  notes link the benchmark JSON and `docs/RESULTS.md` (design section 6, "Releases"). Ask Sourav
+  before tagging or publishing, and before anything that costs money (Gemini figures with a key) or
+  installs a toolchain (Manim, ffmpeg).
+- `docs/HANDOFF.md` is long; S12 does not need to rewrite the S08 to S11 blocks.
+- The repository is `dahara-ai-labs/nanoserve`; the README links still say `sourav-dhar/nanoserve`
+  until a link PR lands (to-do 6). A "links check" gate in S12 will see the redirect.
 
-To-dos for S11 from the earlier sessions: S09 to-do 3 (the vLLM runner, the fixed-length workload,
-the plot, `docs/RESULTS.md`, checkpointing, the timeout, `NANOSERVE_GIT_COMMIT` in the image,
-`HOST=0.0.0.0` in the container), S10 to-do 1 (BF16 on the A100, the CUDA torch in the image, the
-fusion flag), risk 2 (vLLM is not in the lock: its own Modal image or an extra with its own CUDA
-torch), risk 8 (the repository description when a measured A100 result exists), S02 to-do 7
-(compare the Modal device name with `PINNED_BANDWIDTH_GBPS`), and risk 38 (`REPO_URL`).
+Starting facts, verified and still true from S10 and S11:
+
+- `attention_backend="triton"` works on a CUDA host with Triton (`NANOSERVE_ATTENTION_BACKEND=triton`,
+  `NANOSERVE_DEVICE=cuda`); bfloat16 runs through it on the A100 (the tolerances are pinned from one
+  visit); the T4 runs float16 and float32 and skips bfloat16 by capability.
+- `make check` (lint, `make test`, `readme-check`, `results-check`) is the CPU gate: 3344 passed and 2
+  skipped at this close-out. The Modal runner and the container files are covered by CPU tests that
+  import the runner with a fake `modal`; no test calls Modal.
+- Modal: profile `localforindia-10`, ledger `~/.nanoserve/modal-ledger.json` ($2.0177 counted of the
+  $5 approved, remaining $2.9823), both Volumes kept. S12 needs no Modal run.
 
 Standing rules for the session:
 
-- No Opus subagent or review without asking Sourav first (his instruction of 2026-12-12, "donot use
-  opus anywhere wihtout asking me going forward"; it overrides the roadmap and `~/.claude/CLAUDE.md`
-  and replaces the S04 to S09 rule of Opus at high effort for reviews). Reviews, implementers and
-  readers run on Sonnet at high effort.
-- Every pytest command spells out `not parity` (a command-line `-m` replaces the default). The
-  real-model gates are run by name: `make test-parity`, `make test-golden` and `make test-server`
-  after the checkpoints are downloaded.
+- No Opus subagent or review without asking Sourav first (his instruction of 2026-12-12: "donot use
+  opus anywhere wihtout asking me going forward"; it overrides the roadmap and `~/.claude/CLAUDE.md`).
+  Implementers, reviews and readers run on Sonnet at high effort (S11 ran every review that way).
+- Commits end with `Co-Authored-By: Claude <noreply@anthropic.com>` (Sourav, 2026-12-30: "Yes,
+  strike out the Sonnet 5.5. Co-authored with Claude is fine."); PR bodies end with the "Generated
+  with Claude Code" line.
+- Ask Sourav before every merge; an earlier approval never carries over (S11: each of the five PRs
+  was asked, and this close-out's merge was still to be asked when this file was written). Every paid
+  step is announced by name, with its resources, estimate and hard maximum, and waits for his go-ahead;
+  ask before installing anything or running anything that costs money or runs long.
+- Every pytest command spells out its markers (a command-line `-m` replaces the default `-m 'not
+  parity'`): `not mps and not cuda and not parity` for the CPU gate; the Makefile targets and CI do
+  the same. The real-model gates run by name (`make test-parity`, `make test-golden`, `make
+  test-server`) after the checkpoints are downloaded.
 - Each PR updates `docs/progress.yml` first, then runs `uv run python scripts/readme_sync.py`, then
-  commits (a stale README fails the `readme` check).
-- Ask Sourav before every merge; an earlier approval never carries over to a later PR (S10: he
-  approved #59's merge with "ok"; the merge of the S10 close-out PR was still to be asked when this
-  file was written). Ask before installing anything or running anything that costs money or runs
-  long (S09's download, pilot and real run were each asked first; S10's Kaggle budget was approved
-  with the plan, and he is asked again before the 25th run).
+  commits (a stale README fails the `readme` check); `make check` also runs `make results-check`, so
+  a change to `bench/results/*.json` or to the generator needs `make results` first.
 - `tests/conftest.py` stays self-contained (`tests/test_conftest_markers.py` copies it into a
-  `pytester` run); shared test helpers go in their own module, as `tests/engine_helpers.py`,
-  `tests/server_helpers.py`, `tests/golden_helpers.py` and `tests/bench_helpers.py` do, and no test
-  module imports another.
-- `FACTS.md` section 0: no number in code, docs, README, GIF, or PR text that was not measured or
-  taken from a cited source; derived arithmetic is labelled; every test tolerance is measured and an
-  exact 0 is `torch.equal`. `STYLE.md` governs the prose: plain measured sentences, no
-  self-description as honest.
-- A measured run is made from a clean checkout of `main` (the results JSON records `git_commit` and
-  `git_dirty`), under `caffeinate` on the Mac, after Sourav approved its duration. Nothing from a
-  dirty tree is committed as a result.
-- Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (the model that
-  wrote them; S10's first 12 commits carry the older `Claude` trailer); PR bodies end with the
-  "Generated with Claude Code" line.
-- Do not pull later work forward; branches are `feat/<issue#>-<slug>` from `main`, never stacked,
-  squash-merged, with `Closes #<issue>` (close-out PRs say `Refs`).
-- The subagent-driven protocol, as S09 and S10 ran it (the ledger is
-  `.superpowers/sdd/<date>-<slug>/progress.md`, with a brief and a report per task, not committed;
-  S10's is `.superpowers/sdd/2026-12-07-s10-triton-kaggle/`): a plan reviewed before any code (Opus
-  in S09; Sonnet after Sourav's 2026-12-12 instruction); a pre-flight scan of task pairs that share
-  a file or an interface (two writers never share the index); per task, RED first and mutants (each
-  applied alone, seen failing, reverted), then a task review, then fix rounds (the ledger counts
-  them out of 5) with a clean re-review; deferred minors collected in a cleanup list and fixed by
-  one cleanup pass; every ruling written in the ledger as a `Ruling:` line with what it costs if
-  wrong; PR gates run as a measurement-only report; one whole-branch review posted on the PR (S09
-  titled it "Automated review (Claude Opus)"), one fix wave, and a scoped re-review. Hang-prone code
-  gets a hard timeout on every wait. After mutant runs, and after any interrupted run, check for
-  leftover processes (`pgrep -fl pytest`, `pgrep -fl nanoserve.server`): S08 found a pytest that a
-  mutant had hung for 2 h 43 min, and S09 found a server orphaned by a double signal (risk 31).
+  `pytester` run); shared test helpers go in their own module (`tests/engine_helpers.py`,
+  `server_helpers.py`, `golden_helpers.py`, `bench_helpers.py`, `cuda_helpers.py`, `t4_helpers.py`),
+  and no test module imports another.
+- `FACTS.md` section 0: no number in code, docs, README, GIF or PR text that was not measured or taken
+  from a cited source; derived arithmetic is labelled; every test tolerance is measured and an exact 0
+  is `torch.equal`. `STYLE.md` governs the prose: plain measured sentences, no self-description as
+  honest.
+- A measured run is made from a clean checkout of merged `main` (the JSON records `git_commit` and
+  `git_dirty`), after Sourav approved its cost. Nothing from a dirty tree is committed as a result.
+- Do not pull later work forward; branches are `feat|docs|fix/<issue#>-<slug>` from `main`, never
+  stacked, squash-merged, with `Closes #<issue>` (close-outs say `Refs`).
+- The subagent-driven protocol, as S09 to S11 ran it (the ledger is
+  `.superpowers/sdd/<date>-<slug>/progress.md`, with a brief and a report per task, not committed; S11's
+  is `.superpowers/sdd/2026-12-30-s11-container-modal-baseline/`): a plan reviewed before any code;
+  per task, RED first and mutants (each applied alone, seen failing, reverted); a task review, then
+  fix rounds (the ledger counts them out of 5) with a clean re-review; deferred minors written as
+  `minor (deferred)` lines and collected into risks at the close-out; every ruling written in the
+  ledger as a `Ruling` line with what it costs if wrong; PR gates run as a measurement-only report;
+  one whole-branch review and one fix wave. Hang-prone code gets a hard timeout on every wait. After
+  mutant runs, and after any interrupted run, check for leftover processes (`pgrep -fl pytest`,
+  `pgrep -fl nanoserve.server`).
+- S11's own lessons for any paid or unbuilt thing: render and lint the artifact offline before the
+  first paid build (the image failed on a lone quote that no test could see); put a hard limit in
+  code before an approval, not only in prose (the `--approved-usd` check, the reservation ledger, the
+  `started.json` guard); read the junit files, not a summary field, for maxima; and state a headline
+  with its bound.
 - The model objects call `paged_attention_reference(query, key, value, kv_cache, layer, meta, scale,
   sliding_window=...)` with `key` and `value` shaped `(tokens, num_kv_heads, head_dim)`. Gemma
   passes `config.sliding_window` on its sliding layers and `None` on the full ones; Qwen3 never
   passes it.
-- Kaggle runs (S10): push the branch first (the kernel runs the commit `origin` holds), run `make
-  kaggle-<marker> BRANCH=<branch>` under `caffeinate -i` on the Mac, read numbers only from a
-  `run.log` whose nonce and commit the runner accepted, and delete a stuck queued kernel with
-  `kaggle kernels delete -y` (the CLI 2.2.5 has no cancel). A run that Sourav has not approved is
-  not started; the Gemma dataset stays private (the Gemma license applies to it). After a mutant
-  run, delete its throwaway branch on `origin` (`mut/16-gqa`, `mut/16-window` and
-  `mut/16-window-2` are still to delete as of the S10 close-out; the controller does it).
-- A CUDA run that skips is a failed run: `NANOSERVE_REQUIRE_CUDA=1` is set on every Kaggle run and
-  belongs in any other CUDA test run.
+- Kaggle runs (S10) and Modal runs (S11) are of a commit that `origin` holds: push first. A CUDA run
+  that skips is a failed run: `NANOSERVE_REQUIRE_CUDA=1` belongs on every CUDA test run. After a
+  mutant run, delete its throwaway branch on `origin` (`mut/16-gqa`, `mut/16-window` and
+  `mut/16-window-2` were still to delete as of the S10 close-out; this close-out did not check).
