@@ -420,8 +420,8 @@ def test_the_rendered_sentence_uses_the_ratio_of_the_two_headlines(tmp_path):
     results = _both(tmp_path)
     out = render_results(results)
     assert out.startswith(
-        "nanoserve reached 80.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) "
-        "on Test GPU (fixture) / fixture/tiny-model.\n"
+        "On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's output "
+        "throughput at equal p95 TTFT (both ≤ 2000 ms) on Test GPU (fixture) / fixture/tiny-model.\n"
     )
 
 
@@ -520,6 +520,10 @@ def test_summary_text_is_html_escaped(tmp_path):
     assert "<b>" not in summary
 
 
+def _set_engine(data: dict, **fields: object) -> None:
+    data["server"]["engine"].update(fields)
+
+
 _ORDER = [
     ("hardware", _change_hardware),
     ("workload.workload_sha256", _change_workload),
@@ -532,6 +536,8 @@ _ORDER = [
     ("client settings", _change_client_settings),
     ("server.engine.dtype", _change_dtype),
     ("server.engine.attention_backend", _change_backend),
+    ("server.engine.max_model_len", lambda d: _set_engine(d, max_model_len=8192)),
+    ("server.engine.gpu_memory_utilization", lambda d: _set_engine(d, gpu_memory_utilization=0.5)),
 ]
 
 
@@ -736,3 +742,94 @@ def test_the_identical_dtype_form_gives_a_ratio():
     theirs["server"]["engine"]["dtype"] = "torch.bfloat16"
     ratio, reason = headline_ratio(_ours(), theirs)
     assert reason == "" and ratio is not None
+
+
+# --- S11 Task 8: the workload in the sentence, the vLLM stamp, the matched settings -----------------
+
+
+def _fixed_len(data: dict, sha: str = "a" * 64) -> dict:
+    """The fixture as a fixed-length result (16 prompt tokens, 24 output tokens)."""
+    data["workload"].update(
+        {"name": "fixed_len", "prompt_tokens": 16, "output_tokens": 24, "workload_sha256": sha}
+    )
+    return data
+
+
+def test_the_sharegpt_sentence_names_its_workload_and_is_the_headline(tmp_path):
+    out = render_results(_both(tmp_path))
+    first = out.splitlines()[0]
+    assert "ShareGPT" in first and "(the headline)" in first
+
+
+def test_the_fixed_length_sentence_names_its_workload_and_its_sizes(tmp_path):
+    _write(tmp_path, "nanoserve_fixture.json", _fixed_len(_ours()))
+    _write(tmp_path, "vllm_fixture.json", _fixed_len(_theirs()))
+    first = render_results(load_results(tmp_path)).splitlines()[0]
+    assert first.startswith("On the fixed-length workload (16 prompt tokens, 24 output tokens), ")
+    assert "headline" not in first and "ShareGPT" not in first
+
+
+def test_the_sharegpt_sentence_comes_before_the_fixed_length_one(tmp_path):
+    _write(tmp_path, "nanoserve_a_fixed.json", _fixed_len(_ours()))
+    _write(tmp_path, "vllm_a_fixed.json", _fixed_len(_theirs()))
+    _write(tmp_path, "nanoserve_b_sharegpt.json", _ours())
+    _write(tmp_path, "vllm_b_sharegpt.json", _theirs())
+    lines = render_results(load_results(tmp_path)).splitlines()
+    assert "ShareGPT" in lines[0]
+    assert "fixed-length" in lines[2]
+
+
+def test_a_vllm_result_prints_its_own_stamp_not_a_nanoserve_commit(tmp_path):
+    results = _both(tmp_path)
+    stamps = [line for line in render_results(results).splitlines() if line.startswith("Stamp:")]
+    vllm_stamp = stamps[1]
+    assert vllm_stamp == (
+        "Stamp: GPU Test GPU (fixture); vLLM 0.0.0+fixture; torch 0.0.0+fixture-vllm; "
+        "dtype torch.bfloat16; max_model_len 4096; gpu_memory_utilization 0.9; "
+        "kv_cache_tokens 8192; kv_cache_gib 0.5."
+    )
+    assert "nanoserve commit" not in vllm_stamp
+    assert "nanoserve commit" in stamps[0]
+
+
+def test_a_vllm_result_without_a_stamp_shows_dashes_not_a_nanoserve_field(tmp_path):
+    theirs = _theirs()
+    theirs["server"] = {"engine": {"dtype": "torch.bfloat16"}, "env": None}
+    _write(tmp_path, "vllm_fixture.json", theirs)
+    stamp = next(l for l in render_results(load_results(tmp_path)).splitlines() if "Stamp" in l)
+    assert stamp.startswith("Stamp: vLLM —; torch —; dtype torch.bfloat16;")
+    assert "nanoserve" not in stamp and "num_kv_blocks" not in stamp
+
+
+@pytest.mark.parametrize(
+    ("field", "ours_value", "theirs_value"),
+    [("max_model_len", 4096, 8192), ("gpu_memory_utilization", 0.9, 0.5)],
+)
+def test_ratio_refuses_different_matched_settings(field, ours_value, theirs_value):
+    ours, theirs = _ours(), _theirs()
+    _set_engine(ours, **{field: ours_value})
+    _set_engine(theirs, **{field: theirs_value})
+    ratio, reason = headline_ratio(ours, theirs)
+    assert ratio is None
+    assert reason.startswith(f"server.engine.{field} differs")
+
+
+@pytest.mark.parametrize("field", ["max_model_len", "gpu_memory_utilization"])
+def test_ratio_ignores_a_matched_setting_that_only_one_side_carries(field):
+    theirs = _theirs()
+    del theirs["server"]["engine"][field]
+    ratio, _ = headline_ratio(_ours(), theirs)
+    assert ratio is not None
+    ours = _ours()
+    del ours["server"]["engine"][field]
+    ratio, _ = headline_ratio(ours, _theirs())
+    assert ratio is not None
+
+
+@pytest.mark.parametrize("field", ["max_model_len", "gpu_memory_utilization"])
+def test_ratio_ignores_a_matched_setting_that_neither_side_carries(field):
+    ours, theirs = _ours(), _theirs()
+    del ours["server"]["engine"][field]
+    del theirs["server"]["engine"][field]
+    ratio, _ = headline_ratio(ours, theirs)
+    assert ratio is not None

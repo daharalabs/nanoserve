@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --locked --extra dev
+      - run: uv sync --locked --extra dev --extra bench
       - name: Show installed torch version (expect +cpu on Linux)
         run: uv run python -c "import torch; print(torch.__version__)"
       - run: uv run pytest -m "not mps and not cuda and not parity"
@@ -56,8 +56,24 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --locked --extra dev
+      - run: uv sync --locked --extra dev --extra bench
       - run: uv run python scripts/readme_sync.py --check
+
+  results:
+    # docs/RESULTS.md and docs/figures/results.svg are written by code from bench/results; this
+    # job regenerates both on Linux and compares bytes with the committed files.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --extra bench
+      - run: uv run python scripts/make_results.py --check
 
   docker:
     # Builds the CPU flavour of the Dockerfile (the CUDA flavour is never built here: its torch

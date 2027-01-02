@@ -1,4 +1,4 @@
-nanoserve reached 80.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on Test GPU (fixture) / fixture/tiny-model.
+On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on Test GPU (fixture) / fixture/tiny-model.
 
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
 |---|---|---|---|---|---|---|---|---|---|
@@ -30,7 +30,7 @@ Run: seed 0, warmup 4, 16 requests per point, rates 1, 2, 4, inf req/s.
 
 SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
 
-Stamp: dtype torch.bfloat16; num_kv_blocks —; kv_budget_bytes —.
+Stamp: GPU Test GPU (fixture); vLLM 0.0.0+fixture; torch 0.0.0+fixture-vllm; dtype torch.bfloat16; max_model_len 4096; gpu_memory_utilization 0.9; kv_cache_tokens 8192; kv_cache_gib 0.5.
 
 | Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
 |---|---|---|---|---|---|---|---|---|---|---|---|

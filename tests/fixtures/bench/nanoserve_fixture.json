@@ -207,9 +207,12 @@
   "server": {
     "engine": {
       "attention_backend": "triton",
+      "block_size": 16,
       "device": "cuda",
       "dtype": "torch.bfloat16",
+      "gpu_memory_utilization": 0.9,
       "kv_budget_bytes": 1073741824,
+      "max_model_len": 4096,
       "model": "fixture/tiny-model",
       "num_kv_blocks": 256
     },
