@@ -135,10 +135,17 @@ vLLM on the same GPU and model.
 ![A terminal runs bench.report on the committed Apple M6 result file and prints the sweep for nanoserve with Qwen3-0.6B: the run settings, the SLO, the machine stamp, and a table of four request rates (0.05, 0.1, 0.2 and inf requests per second) with throughput, TTFT, TPOT, goodput and KV figures per point](docs/media/results-mac.gif)
 
 <!-- BEGIN:results -->
+nanoserve reached 6.7% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+
+nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
 |---|---|---|---|---|---|---|---|---|---|
 | nanoserve | Apple M6 (MPS) | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 35.2 | at 0.2 req/s; inf req/s had failed requests | 253.7 | 35.2 | 1053 | [nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json](bench/results/nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json) |
-| vLLM | — | — | — | measure with the harness | — | measure with the harness | measure with the harness | — | S11 (A100) |
+| nanoserve | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | fixed_len, 100 requests per point | 918.0 | at 16 req/s; inf req/s exceeded p95 TTFT ≤ 2000 ms | 1697.4 | 1244.3 | 19739 | [nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json](bench/results/nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json) |
+| nanoserve | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 539.0 | at 16 req/s; inf req/s exceeded p95 TTFT ≤ 2000 ms | 1659.3 | 634.6 | 19739 | [nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json](bench/results/nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json) |
+| vLLM | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | fixed_len, 100 requests per point | 13605.0 | at inf req/s; highest rate swept | 294.2 | 13605.0 | — | [vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json](bench/results/vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json) |
+| vLLM | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 5982.1 | at inf req/s; highest rate swept | 382.8 | 5982.1 | — | [vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json](bench/results/vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json) |
 
 <details>
 <summary>nanoserve, Apple M6 (MPS), Qwen/Qwen3-0.6B: sweep</summary>
@@ -157,6 +164,82 @@ Stamp: device mps; chip Apple M6; torch 2.15.0; nanoserve commit 642c9c4ecafd; d
 | inf | 43 / 100 | 3.0 | 9934.5 | 64857.1 | 5106.6 | 5596.6 | 0.000 | 100.0 | 98.8 | 4 | 883 |
 
 Failures: inf req/s: timeout ×57
+
+</details>
+
+<details>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve commit fc963630c745; dtype torch.bfloat16; num_kv_blocks 19739; kv_budget_bytes 40246050816.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 175.3 | 104.9 | 164.7 | 29.2 | 32.6 | 0.800 | 1.2 | 100.0 | 0 | 0 |
+| 4 | 100 / 100 | 490.5 | 800.5 | 1693.2 | 131.3 | 156.5 | 2.217 | 9.9 | 98.8 | 0 | 0 |
+| 16 | 100 / 100 | 918.0 | 830.2 | 1697.4 | 87.6 | 101.8 | 4.192 | 13.1 | 99.0 | 0 | 0 |
+| inf | 100 / 100 | 1244.3 | 1498.6 | 2539.2 | 73.5 | 77.3 | 4.261 | 13.7 | 99.7 | 0 | 0 |
+
+</details>
+
+<details>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve commit fc963630c745; dtype torch.bfloat16; num_kv_blocks 19739; kv_budget_bytes 40246050816.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 158.7 | 108.7 | 144.5 | 30.4 | 34.7 | 0.760 | 1.3 | 100.0 | 0 | 0 |
+| 2 | 100 / 100 | 306.8 | 239.5 | 372.3 | 46.1 | 64.6 | 1.304 | 3.8 | 100.0 | 0 | 0 |
+| 4 | 100 / 100 | 382.9 | 437.7 | 1057.2 | 82.1 | 407.1 | 1.512 | 5.0 | 99.3 | 0 | 0 |
+| 8 | 100 / 100 | 498.0 | 755.5 | 1549.7 | 82.7 | 616.0 | 1.692 | 4.9 | 99.6 | 0 | 0 |
+| 16 | 100 / 100 | 539.0 | 810.1 | 1659.3 | 71.5 | 666.8 | 1.872 | 5.9 | 99.6 | 0 | 0 |
+| inf | 100 / 100 | 634.6 | 1269.7 | 2313.2 | 51.1 | 255.5 | 1.855 | 5.6 | 99.7 | 0 | 0 |
+
+</details>
+
+<details>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: GPU NVIDIA A100-SXM4-40GB; torch 2.14.0+cu130; nanoserve commit —; dtype torch.bfloat16; num_kv_blocks —; kv_budget_bytes —.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 183.1 | 14.9 | 17.5 | 2.5 | 2.8 | 0.836 | — | — | — | — |
+| 4 | 100 / 100 | 721.1 | 16.0 | 20.2 | 2.9 | 3.0 | 3.292 | — | — | — | — |
+| 16 | 100 / 100 | 2707.8 | 19.6 | 25.3 | 3.2 | 3.4 | 12.364 | — | — | — | — |
+| inf | 100 / 100 | 13605.0 | 229.5 | 294.2 | 6.1 | 6.2 | 62.123 | — | — | — | — |
+
+</details>
+
+<details>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: GPU NVIDIA A100-SXM4-40GB; torch 2.14.0+cu130; nanoserve commit —; dtype torch.bfloat16; num_kv_blocks —; kv_budget_bytes —.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 175.3 | 15.3 | 32.9 | 2.5 | 2.8 | 0.840 | — | — | — | — |
+| 2 | 100 / 100 | 388.6 | 15.1 | 23.0 | 2.8 | 2.9 | 1.651 | — | — | — | — |
+| 4 | 100 / 100 | 692.1 | 15.8 | 23.9 | 2.8 | 3.0 | 3.253 | — | — | — | — |
+| 8 | 100 / 100 | 1356.8 | 17.2 | 24.5 | 3.0 | 3.2 | 5.988 | — | — | — | — |
+| 16 | 100 / 100 | 2367.5 | 19.5 | 26.8 | 3.2 | 3.5 | 11.422 | — | — | — | — |
+| inf | 100 / 100 | 5982.1 | 315.0 | 382.8 | 4.8 | 15.5 | 30.676 | — | — | — | — |
 
 </details>
 <!-- END:results -->
