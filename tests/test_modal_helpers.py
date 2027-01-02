@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import dataclasses
 import json
 import math
 import re
@@ -28,6 +29,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "bench" / "modal_helpers.py"
 
 A100_LINE = "NVIDIA A100-SXM4-40GB, 40960, 580.95.05"
+# A plan as long as the first provisional "reported" one (60 minutes, 2.82 USD): the cap tests below
+# need a run that two of do not fit in 5 USD. The real reported plan was shortened (S11 Task 6 fix
+# round) so that the four visits fit the cap together; these tests are about the cap, not the plan.
+LONG_REPORTED = dataclasses.replace(mh.sweep_plan("reported"), max_minutes=60.0)
 A100_80_LINE = "NVIDIA A100-SXM4-80GB, 81920, 580.95.05"
 KINDS = ("dry", "reported")
 WORKLOADS = ("sharegpt", "fixed_len")
@@ -413,7 +418,7 @@ def test_a_run_that_dies_keeps_its_reservation(tmp_path, failure):
 
 def test_a_second_launch_after_a_killed_run_is_refused_when_the_reservations_pass_the_cap(tmp_path):
     ledger = mh.Ledger(tmp_path / "ledger.json")
-    plan = mh.sweep_plan("reported")  # 2.82 USD each: two do not fit in 5
+    plan = LONG_REPORTED  # 2.82 USD each: two do not fit in 5
     launched = []
 
     def dies():
@@ -430,7 +435,7 @@ def test_a_second_launch_after_a_killed_run_is_refused_when_the_reservations_pas
 
 def test_a_settled_run_frees_the_rest_of_its_reservation_for_the_next(tmp_path):
     ledger = mh.Ledger(tmp_path / "ledger.json")
-    plan = mh.sweep_plan("reported")
+    plan = LONG_REPORTED
     mh.reserved_run(ledger, plan, "reported-1", lambda: fake_outcome(plan, 1.0))
     mh.reserved_run(ledger, plan, "reported-2", lambda: fake_outcome(plan, 1.0))
     assert ledger.spent() == pytest.approx(2.0)
@@ -465,7 +470,7 @@ def test_release_records_the_reason_and_the_amount_it_frees(tmp_path):
 
 def test_a_released_reservation_frees_the_cap_for_the_next_run(tmp_path):
     ledger = mh.Ledger(tmp_path / "ledger.json")
-    plan = mh.sweep_plan("reported")  # 2.82 USD: two do not fit in 5
+    plan = LONG_REPORTED  # 2.82 USD: two do not fit in 5
     ledger.reserve("reported-1", plan.estimate_usd)
     with pytest.raises(mh.CapError):
         ledger.reserve("reported-2", plan.estimate_usd)
@@ -1229,3 +1234,12 @@ def test_importing_modal_helpers_does_not_import_modal_torch_or_env_report():
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+# --- the reported plan after the fix round (S11 Task 6): shorter, so the four visits fit the cap ----
+
+
+def test_the_reported_plan_is_45_minutes_and_fewer_requests_than_the_first_provisional_one():
+    plan = mh.sweep_plan("reported")
+    assert plan.max_minutes == 45.0
+    assert [w.num_requests for w in plan.workloads] == [60, 60]

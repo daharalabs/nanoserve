@@ -160,9 +160,12 @@ class FakeFunction:
 
 
 class FakeApp:
+    created = 0
+
     def __init__(
         self, name=None, *, tags=None, image=None, secrets=(), volumes=None, include_source=True
     ):
+        FakeApp.created += 1
         self.name = name
         self.functions: dict[str, FakeFunction] = {}
         self.entrypoints: dict[str, Any] = {}
@@ -186,8 +189,9 @@ class FakeApp:
         return decorator
 
 
-def make_fake_modal(profile: str = "localforindia-10") -> types.ModuleType:
+def make_fake_modal(profile: str = "localforindia-10", is_local: bool = True) -> types.ModuleType:
     fake = types.ModuleType("modal")
+    fake.is_local = lambda: is_local
     fake.App = FakeApp
     fake.Image = FakeImage
     fake.Volume = FakeVolume
@@ -200,12 +204,20 @@ def load(monkeypatch, tmp_path):
     """``load(spent=0.0, profile=...)``: import bench/modal_app.py fresh against the fake modal."""
     ledger = tmp_path / "ledger.json"
     monkeypatch.setenv("NANOSERVE_MODAL_LEDGER", str(ledger))
+    monkeypatch.setenv("NANOSERVE_MODAL_TESTING", "1")  # without it the override is ignored
+    for name in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "NANOSERVE_MODAL_PROFILE_OK"):
+        monkeypatch.delenv(name, raising=False)
 
-    def loader(spent: float = 0.0, profile: str = "localforindia-10"):
+    def loader(
+        spent: float = 0.0,
+        profile: str = "localforindia-10",
+        is_local: bool = True,
+        source: Path = SOURCE,
+    ):
         if spent:
             mh.Ledger(ledger).append("earlier", 1.0, spent)
-        monkeypatch.setitem(sys.modules, "modal", make_fake_modal(profile))
-        spec = importlib.util.spec_from_file_location("modal_app_under_test", SOURCE)
+        monkeypatch.setitem(sys.modules, "modal", make_fake_modal(profile, is_local))
+        spec = importlib.util.spec_from_file_location("modal_app_under_test", source)
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, "modal_app_under_test", module)
         spec.loader.exec_module(module)
@@ -351,6 +363,8 @@ def test_a_gpu_function_is_one_a100_40gb_container_with_no_retries(ma, name, kin
     assert kwargs["cpu"] == mh.MODAL_CPU == 8
     assert kwargs["memory"] == mh.MODAL_MEMORY_MIB == 32768
     assert kwargs["image"] is ma.image
+    assert kwargs["startup_timeout"] == ma.STARTUP_TIMEOUT_S == 300  # not the whole timeout
+    assert kwargs["scaledown_window"] == 2  # the client's minimum (2 <= window <= 3600)
     assert "region" not in kwargs and "cloud" not in kwargs and "schedule" not in kwargs
 
 
@@ -359,6 +373,7 @@ def test_the_fetch_function_is_cpu_only_with_16_gib_and_no_retries(ma):
     assert "gpu" not in kwargs
     assert kwargs["retries"] == 0 and kwargs["max_containers"] == 1
     assert kwargs["memory"] == 16384
+    assert kwargs["startup_timeout"] == 300 and kwargs["scaledown_window"] == 2
     assert kwargs["timeout"] == ma.JOBS["fetch"].timeout_s(mh.DEFAULT_CAP_USD)
 
 
@@ -376,17 +391,19 @@ def test_the_timeout_comes_from_the_remaining_budget(load, kind):
     job = module.JOBS[kind]
     name = "preflight_gpu" if kind == "preflight" else f"run_both_{kind}"
     timeout = module.app.functions[name].kwargs["timeout"]
-    assert timeout == mh.timeout_seconds(0.3, job.hourly_usd)
+    # the startup and teardown allowance is paid out of the budget too, so the timeout gets the rest
+    assert timeout == mh.timeout_seconds(0.3 - job.overhead_usd, job.hourly_usd)
     assert timeout < int(job.max_minutes * 60)  # cut below the plan's own time by the budget
-    assert timeout * job.hourly_usd / 3600 <= 0.3  # and never buys more than is left
+    assert timeout * job.hourly_usd / 3600 + job.overhead_usd <= 0.3  # never buys more than is left
 
 
 def test_a_plan_timeout_is_what_modal_helpers_computes(load):
     module = load(spent=3.0)
     for kind in ("dry", "reported"):
-        assert module.app.functions[f"run_both_{kind}"].kwargs[
-            "timeout"
-        ] == mh.plan_timeout_seconds(mh.sweep_plan(kind), 2.0)
+        job, plan = module.JOBS[kind], mh.sweep_plan(kind)
+        assert module.app.functions[f"run_both_{kind}"].kwargs["timeout"] == min(
+            int(plan.max_minutes * 60), mh.timeout_seconds(2.0 - job.overhead_usd, plan.hourly_usd)
+        )
 
 
 def test_an_exhausted_budget_fails_the_import_closed(load):
@@ -400,23 +417,37 @@ def test_a_damaged_ledger_fails_the_import_closed(load, tmp_path, monkeypatch):
         load()
 
 
-def test_the_jobs_are_priced_with_cpu_and_memory_and_fit_the_cap_together(ma):
+def test_the_jobs_are_priced_with_cpu_memory_and_a_startup_allowance_and_fit_the_cap_together(ma):
     dry, reported = mh.sweep_plan("dry"), mh.sweep_plan("reported")
-    assert ma.JOBS["dry"].estimate_usd == pytest.approx(dry.estimate_usd)
-    assert ma.JOBS["reported"].estimate_usd == pytest.approx(reported.estimate_usd)
-    preflight = ma.JOBS["preflight"]
-    assert preflight.max_minutes == 10.0  # D6: visit A at most 10 minutes
-    assert preflight.estimate_usd == pytest.approx(
-        mh.estimate_cost(10.0, gpu=True, cpu_cores=8, memory_gib=32)
+    allowance = ma.OVERHEAD_MINUTES
+    assert allowance == 2.0  # chosen: container start, image pull, teardown, scaledown
+    gpu_minute = mh.estimate_cost(1.0, gpu=True, cpu_cores=8, memory_gib=32)
+    assert ma.JOBS["dry"].estimate_usd == pytest.approx(dry.estimate_usd + allowance * gpu_minute)
+    assert ma.JOBS["reported"].estimate_usd == pytest.approx(
+        reported.estimate_usd + allowance * gpu_minute
     )
+    preflight = ma.JOBS["preflight"]
+    assert preflight.max_minutes == 25.0  # D6 said 10: the inner bounds add up to more (fix I7)
+    assert preflight.estimate_usd == pytest.approx((25.0 + allowance) * gpu_minute)
     fetch = ma.JOBS["fetch"]
     assert not fetch.gpu
-    assert fetch.estimate_usd > mh.estimate_cost(
-        fetch.max_minutes, gpu=False, cpu_cores=fetch.cpu, memory_gib=fetch.memory_mib / 1024
+    cpu_minute = mh.estimate_cost(
+        1.0, gpu=False, cpu_cores=fetch.cpu, memory_gib=fetch.memory_mib / 1024
+    )
+    assert fetch.estimate_usd == pytest.approx(
+        (fetch.max_minutes + allowance + fetch.build_minutes) * cpu_minute
     )  # the image build allowance is on top
     total = sum(job.estimate_usd for job in ma.JOBS.values())
     assert total <= mh.DEFAULT_CAP_USD  # fetch + A + B + C fit in the $5 of S11
-    assert total > dry.estimate_usd + reported.estimate_usd
+    assert total > 4.0  # and use most of it: the reported plan was shortened only as far as needed
+
+
+def test_a_settled_job_adds_the_allowance_and_the_build_allowance(ma):
+    fetch, dry = ma.JOBS["fetch"], ma.JOBS["dry"]
+    assert dry.overhead_usd == pytest.approx(
+        mh.estimate_cost(ma.OVERHEAD_MINUTES, gpu=True, cpu_cores=8, memory_gib=32)
+    )
+    assert fetch.build_usd > 0 and dry.build_usd == 0
 
 
 # --- the refusals of the entrypoint (T6b) --------------------------------------------------------------
@@ -535,13 +566,56 @@ def test_main_refuses_an_unknown_plan(ma):
         ma.main(commit=COMMIT, plan="huge", approved_usd=9.0)
 
 
-def test_main_refuses_the_wrong_profile(load, monkeypatch):
+def test_the_import_refuses_a_wrong_profile_before_any_app_is_made(load):
+    before = FakeApp.created
+    with pytest.raises(RuntimeError, match="profile"):
+        load(profile="default")  # modal run builds the image before the entrypoint: stop here
+    assert FakeApp.created == before
+
+
+def test_the_import_in_a_container_does_not_check_the_profile(load):
+    module = load(profile="default", is_local=False)  # a container has no profile at all
+    assert module.app.name == "nanoserve-bench"
+
+
+def test_an_explicit_profile_override_at_import_still_leaves_the_entrypoint_check(
+    load, monkeypatch
+):
+    monkeypatch.setenv("NANOSERVE_MODAL_PROFILE_OK", "default")
     module = load(profile="default")
     remote = Remote()
     install_remote(module, monkeypatch, "run_both_dry", remote)
     with pytest.raises(module.RefusedError, match="profile"):
-        module.main(commit=COMMIT, plan="dry", approved_usd=9.0)
+        module.main(commit=COMMIT, plan="dry", approved_usd=9.0)  # no --profile-ok
     assert remote.calls == [] and not module.LEDGER.exists()
+
+
+def test_an_override_that_is_not_the_active_profile_is_refused_at_import(load, monkeypatch):
+    monkeypatch.setenv("NANOSERVE_MODAL_PROFILE_OK", "something-else")
+    with pytest.raises(RuntimeError, match="profile"):
+        load(profile="default")
+
+
+@pytest.mark.parametrize("name", ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"])
+def test_a_token_in_the_environment_overrides_the_profile_so_it_is_refused(load, monkeypatch, name):
+    monkeypatch.setenv(name, "x")
+    with pytest.raises(RuntimeError, match="MODAL_TOKEN"):
+        load()
+    module = load(is_local=False)  # in a container the variables are Modal's own business
+    assert module.app.name == "nanoserve-bench"
+
+
+def test_the_local_launch_refuses_a_token_in_the_environment_too(world):
+    ma = world.ma
+    deps = world.deps()
+    deps.environ = {"MODAL_TOKEN_ID": "x"}
+    remote = Remote(result=ok_result(ma))
+    with pytest.raises(ma.RefusedError, match="MODAL_TOKEN"):
+        ma.execute(
+            ma.JOBS["dry"], remote, deps=deps, commit=COMMIT,
+            approved_usd=9.0, profile_ok="", out_dir=str(world.tmp / "out"),
+        )  # fmt: skip
+    assert remote.calls == [] and not ma.LEDGER.exists()
 
 
 def test_preflight_and_fetch_refuse_too(ma, monkeypatch):
@@ -591,6 +665,7 @@ class LocalWorld:
             say=self.said.append,
             clock=lambda: self.ticks.pop(0) if len(self.ticks) > 1 else self.ticks[0],
             now=lambda: NOW,
+            environ={},
         )
 
     def run(self, kind, remote, **overrides):
@@ -630,7 +705,8 @@ def test_a_launch_reserves_before_the_call_and_settles_with_the_measured_cost(wo
     assert during == pytest.approx(ma.JOBS["dry"].estimate_usd)  # the reservation is in the file
     ledger = mh.Ledger(ma.LEDGER)
     assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]
-    assert ledger.spent() == pytest.approx(result["estimated_usd"])
+    job = ma.JOBS["dry"]
+    assert ledger.spent() == pytest.approx(result["estimated_usd"] + job.overhead_usd)
     assert ledger.spent() < during
     assert any(
         "localforindia-10" in line for line in world.said
@@ -646,21 +722,57 @@ def test_the_call_gets_the_spend_from_before_the_reservation(world):
     assert spent == [pytest.approx(0.25)]
 
 
-def test_a_failure_before_any_container_started_releases_the_reservation(world):
+class InvalidError(Exception):
+    """Named like modal.exception.InvalidError: a client-side refusal before anything is scheduled."""
+
+
+def test_a_client_side_error_before_any_container_releases_the_reservation(world):
     ma = world.ma
     world.volume.files = {
         "some-older-run/started.json": b"{}"
-    }  # the Volume is readable: no label dir
+    }  # readable, no directory for the label
 
     def remote(label, url, before):
-        raise RuntimeError("image build failed")
+        raise InvalidError("Invalid GPU config")
 
-    with pytest.raises(RuntimeError, match="image build failed"):
+    with pytest.raises(InvalidError):
         world.run("dry", remote)
     ledger = mh.Ledger(ma.LEDGER)
     assert [e.kind for e in ledger.entries()] == ["reserved", "released"]
     assert ledger.spent() == 0.0
-    assert "image build failed" in ledger.entries()[-1].note
+    assert "InvalidError" in ledger.entries()[-1].note
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError("image build failed"), ConnectionError("down"), OSError("x")]
+)
+def test_a_missing_volume_directory_is_not_proof_that_nothing_billed(world, error):
+    ma = world.ma
+    world.volume.files = {"some-older-run/started.json": b"{}"}  # no directory for this label
+
+    def remote(label, url, before):
+        raise error
+
+    with pytest.raises(type(error)):
+        world.run("dry", remote)
+    ledger = mh.Ledger(ma.LEDGER)
+    assert [e.kind for e in ledger.entries()] == [
+        "reserved"
+    ]  # an import crash or a startup hang bills
+    assert ledger.spent() == pytest.approx(ma.JOBS["dry"].estimate_usd)
+
+
+def test_a_whitelisted_error_does_not_release_when_the_volume_shows_a_started_container(world):
+    ma = world.ma
+    label = "dry-0123456789-20270102T093000Z"
+    world.volume.files = {f"{label}/started.json": json.dumps({"container_started": True}).encode()}
+
+    def remote(label, url, before):
+        raise InvalidError("late")
+
+    with pytest.raises(InvalidError):
+        world.run("dry", remote)
+    assert [e.kind for e in mh.Ledger(ma.LEDGER).entries()] == ["reserved", "measured"]
 
 
 def test_a_failure_after_the_container_started_keeps_the_money_counted(world):
@@ -681,16 +793,38 @@ def test_a_failure_after_the_container_started_keeps_the_money_counted(world):
     assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]  # settled, not released
     job = ma.JOBS["dry"]
     container = mh.estimate_cost(300 / 60, gpu=True, cpu_cores=job.cpu, memory_gib=job.memory_gib)
-    assert ledger.spent() == pytest.approx(container)  # max(container's 300 s, local 100 s)
+    assert ledger.spent() == pytest.approx(
+        container + job.overhead_usd
+    )  # max(300 s, 100 s) + allowance
 
 
-def test_a_failure_with_no_progress_file_settles_with_the_local_elapsed_time_capped_by_the_estimate(
+def test_a_rerun_is_counted_by_the_local_elapsed_time_not_only_the_last_attempts_wall(world):
+    """C1(b): a re-run started a fresh container, whose progress file says little; the local call
+    took 18 minutes from launch, and that is what the ledger must hold."""
+    ma = world.ma
+    label = "dry-0123456789-20270102T093000Z"
+    world.volume.files = {
+        f"{label}/started.json": json.dumps({"container_started": True}).encode(),
+        f"{label}/progress.json": json.dumps({"wall_seconds": 20.0}).encode(),
+    }
+    world.ticks = [0.0, 1100.0]
+
+    def remote(label, url, before):
+        raise RuntimeError("the second attempt refused")
+
+    with pytest.raises(RuntimeError):
+        world.run("dry", remote)
+    job = ma.JOBS["dry"]
+    assert mh.Ledger(ma.LEDGER).spent() == pytest.approx(job.cost_usd(1100.0) + job.overhead_usd)
+
+
+def test_a_failure_with_no_progress_file_settles_with_the_local_elapsed_time_capped_at_the_plan(
     world,
 ):
     ma = world.ma
     label = "dry-0123456789-20270102T093000Z"
     world.volume.files = {f"{label}/started.json": json.dumps({"gpu_started": True}).encode()}
-    world.ticks = [0.0, 10**6]  # a day of waiting: cannot cost more than the reservation did
+    world.ticks = [0.0, 10**6]  # a day of waiting (a sleeping laptop): not a day of A100
 
     def remote(label, url, before):
         raise RuntimeError("lost the connection")
@@ -698,6 +832,15 @@ def test_a_failure_with_no_progress_file_settles_with_the_local_elapsed_time_cap
     with pytest.raises(RuntimeError):
         world.run("dry", remote)
     assert mh.Ledger(ma.LEDGER).spent() == pytest.approx(ma.JOBS["dry"].estimate_usd)
+
+
+def test_a_success_settles_with_the_larger_of_the_containers_and_the_local_time(world):
+    ma = world.ma
+    world.ticks = [0.0, 1500.0]  # the local call took 25 minutes; the container says 10
+    result = world.run("dry", lambda label, url, before: ok_result(ma, wall=600.0))
+    job = ma.JOBS["dry"]
+    assert mh.Ledger(ma.LEDGER).spent() == pytest.approx(job.cost_usd(1200.0) + job.overhead_usd)
+    assert result["label"]  # the local time is capped at the plan's own 20 minutes
 
 
 def test_a_volume_that_cannot_be_read_keeps_the_reservation(world):
@@ -865,8 +1008,21 @@ class FakePopen:
 
 @dataclass
 class Completed:
+    """``output`` is stdout and stderr together (what the log keeps); ``stdout`` alone is what the
+    parsers read. Without an explicit ``stdout`` the two are the same."""
+
     returncode: int
     output: str
+    stdout: str | None = None
+
+    def __post_init__(self):
+        if self.stdout is None:
+            self.stdout = self.output
+
+
+def noisy(stdout: str, stderr: str = "UserWarning: something after the result\n") -> Completed:
+    """A command whose stdout is right and that also wrote a warning to stderr afterwards."""
+    return Completed(0, stdout + stderr, stdout)
 
 
 class World:
@@ -894,6 +1050,13 @@ class World:
         self.proc_root = tmp_path / "proc"
         self.proc_root.mkdir(parents=True)
         self.now = 0.0
+        self.timeouts: list[float | None] = []
+        self.backend = "triton"
+        self.health_calls: list[int] = []
+        self.health_script: list[Any] = []
+        self.ports = iter(range(18000, 18100))
+        self.marker_history: list[Any] = []
+        self.crash_on: str | None = None
         paths = ma.Paths(
             results=tmp_path / "results",
             assets=tmp_path / "assets",
@@ -915,6 +1078,9 @@ class World:
             popen=lambda argv, **kw: FakePopen(self, argv, **kw),
             persist=self.persist,
             persist_assets=self.persist,
+            reload=lambda: self.events.append("reload"),
+            health=self.health,
+            free_port=lambda: next(self.ports),
             clock=self.clock,
             sleep=self.sleep,
             killpg=lambda pid, sig: self.kills.append((pid, sig)) or self._kill(pid, sig),
@@ -940,13 +1106,29 @@ class World:
     def persist(self):
         self.commits += 1
         self.events.append("persist")
+        for run_dir in self.host.paths.results.glob("*"):
+            marker = run_dir / "started.json"
+            if marker.exists():
+                self.marker_history.append(json.loads(marker.read_text())["gpu_started"])
+            partial = run_dir / "preflight-partial.json"
+            if partial.exists():
+                self.events.append(f"partial {len(json.loads(partial.read_text())['checks'])}")
+
+    def health(self, port):
+        self.health_calls.append(port)
+        if self.health_script:
+            return self.health_script.pop(0)
+        return {"engine": {"attention_backend": self.backend}, "env": {}}
 
     def run(self, argv, *, cwd=None, env=None, log=None, timeout=None):
         argv = [str(a) for a in argv]
         self.commands.append(argv)
         self.envs.append(dict(env or {}))
+        self.timeouts.append(timeout)
         head = " ".join(argv)
         self.events.append(f"run {head[:70]}")
+        if self.crash_on and self.crash_on in head:
+            raise SystemExit("killed by the platform")
         for needle, done in self.fail.items():
             if needle in head:
                 return done
@@ -971,15 +1153,13 @@ class World:
                 "available": True,
                 "arch_list": ["sm_75", "sm_80", "sm_90"],
             }
-            return Completed(0, json.dumps(report) + "\n")
+            decoy = 'NANOSERVE_PROBE {"torch": "stderr must not be read"}\n'
+            return noisy(f"a stray print\nNANOSERVE_PROBE {json.dumps(report)}\n", decoy)
         if argv[-1] == "--version":
-            return Completed(0, pins.VLLM_VERSION + "\n")
+            return noisy(f"INFO importing\n{pins.VLLM_VERSION}\n")
         if "serve_vllm" in head:
-            return Completed(
-                0,
-                json.dumps({"ready_s": 88.5, "stamp": {"engine": {"dtype": "torch.bfloat16"}}})
-                + "\n",
-            )
+            info = {"ready_s": 88.5, "stamp": {"engine": {"dtype": "torch.bfloat16"}}}
+            return noisy(f"NANOSERVE_PROBE {json.dumps(info)}\n")
         if " -m pytest " in head:
             return Completed(0, "5 passed\n")
         return Completed(0, "")
@@ -1420,3 +1600,337 @@ def test_fetch_fails_when_the_model_directory_is_empty(cw, ma):
         f.unlink()
     result = ma.fetch_assets_body(COMMIT, REPO_URL, cw.host)
     assert result["ok"] is False and any("safetensors" in e for e in result["errors"])
+
+
+# =====================================================================================================
+# Fix round 1 (review of 443a88d): C1 re-runs, I1 to I8, and two surviving mutants
+# =====================================================================================================
+
+# --- C1: a re-run of the same label must cost one container start, not a second run ---------------
+
+
+def test_the_first_attempt_writes_the_marker_with_gpu_started_false_then_true(cw, ma):
+    ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host, approved_usd=2.0)
+    assert cw.marker_history[0] is False  # committed before the GPU probe ran
+    assert cw.marker_history[-1] is True  # committed once a GPU was seen
+    marker = json.loads((cw.host.paths.results / "dry-a" / "started.json").read_text())
+    assert marker["attempt"] == 1 and marker["approved_usd"] == 2.0
+    assert cw.events.index("reload") < cw.events.index("persist")  # the Volume is reloaded first
+
+
+def test_a_second_attempt_of_the_same_label_is_refused_before_any_work(cw, ma):
+    ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)
+    commands, popens = len(cw.commands), len(cw.popens)
+    with pytest.raises(ma.AttemptError, match="attempt 2"):
+        ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)  # what a re-submit does
+    assert (len(cw.commands), len(cw.popens)) == (commands, popens)  # not even the GPU probe
+    run_dir = cw.host.paths.results / "dry-a"
+    assert json.loads((run_dir / "started-attempt-2.json").read_text())["attempt"] == 2
+    assert cw.events[-1] == "persist"  # the evidence of the re-run is committed
+
+
+def test_a_third_attempt_is_numbered_three(cw, ma):
+    ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    for number in (2, 3):
+        with pytest.raises(ma.AttemptError, match=f"attempt {number}"):
+            ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    assert len(list((cw.host.paths.results / "preflight-a").glob("started-attempt-*.json"))) == 2
+
+
+@pytest.mark.parametrize("body", ["run_both", "preflight", "fetch"])
+def test_a_marker_left_by_a_preempted_attempt_stops_every_paid_body(cw, ma, body):
+    run_dir = cw.host.paths.results / "x-a"
+    run_dir.mkdir(parents=True)
+    (run_dir / "started.json").write_text(json.dumps({"gpu_started": True, "attempt": 1}))
+    calls = {
+        "run_both": lambda: ma.run_both_body("dry", COMMIT, REPO_URL, "x-a", 0.0, cw.host),
+        "preflight": lambda: ma.preflight_body(COMMIT, REPO_URL, "x-a", cw.host),
+        "fetch": lambda: ma.fetch_assets_body(COMMIT, REPO_URL, cw.host, label="x-a"),
+    }
+    with pytest.raises(ma.AttemptError):
+        calls[body]()
+    assert cw.commands == [] and cw.popens == []
+
+
+# --- I2: a direct call of a paid function states an approval and a token -------------------------------
+
+
+def test_the_launch_token_is_deterministic_and_depends_on_every_part(ma):
+    token = ma.launch_token("dry", COMMIT, "dry-a", 1.5)
+    assert token == ma.launch_token("dry", COMMIT, "dry-a", 1.5) and len(token) >= 16
+    assert token != ma.launch_token("reported", COMMIT, "dry-a", 1.5)
+    assert token != ma.launch_token("dry", OTHER_COMMIT, "dry-a", 1.5)
+    assert token != ma.launch_token("dry", COMMIT, "dry-b", 1.5)
+    assert token != ma.launch_token("dry", COMMIT, "dry-a", 1.6)
+
+
+@pytest.mark.parametrize(
+    "name", ["fetch_assets", "preflight_gpu", "run_both_dry", "run_both_reported"]
+)
+def test_a_direct_call_without_the_token_is_refused_before_anything_starts(
+    ma, name, cw, monkeypatch
+):
+    fn = ma.app.functions[name].raw_f
+    monkeypatch.setattr(ma, "Host", lambda: pytest.fail("a Host was built: work started"))
+    args = [COMMIT, REPO_URL, "x-a"] + ([0.0] if name.startswith("run_both") else [])
+    with pytest.raises(ma.RefusedError, match="launch_token"):
+        fn(*args, approved_usd=9.0, launch_token="")
+    with pytest.raises(ma.RefusedError, match="launch_token"):
+        fn(*args, approved_usd=9.0, launch_token="0" * 20)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("fetch_assets", "fetch"),
+        ("preflight_gpu", "preflight"),
+        ("run_both_dry", "dry"),
+        ("run_both_reported", "reported"),
+    ],
+)
+def test_a_valid_token_with_an_approval_below_the_functions_own_estimate_is_refused(
+    ma, name, kind, monkeypatch
+):
+    fn = ma.app.functions[name].raw_f
+    monkeypatch.setattr(ma, "Host", lambda: pytest.fail("a Host was built: work started"))
+    approved = ma.JOBS[kind].estimate_usd - 0.01
+    token = ma.launch_token(kind, COMMIT, "x-a", approved)
+    args = [COMMIT, REPO_URL, "x-a"] + ([0.0] if name.startswith("run_both") else [])
+    with pytest.raises(ma.RefusedError, match="below"):
+        fn(*args, approved_usd=approved, launch_token=token)
+
+
+def test_the_entrypoints_hand_the_functions_the_approval_and_its_token(ma, monkeypatch):
+    seen = {}
+
+    def remote(*args, **kwargs):
+        seen["args"], seen["kwargs"] = args, kwargs
+
+    for name in ("fetch_assets", "preflight_gpu", "run_both_dry"):
+        install_remote(ma, monkeypatch, name, remote)
+    for kind, name in (
+        ("dry", "run_both_dry"),
+        ("preflight", "preflight_gpu"),
+        ("fetch", "fetch_assets"),
+    ):
+        ma.remote_call(kind, COMMIT, 3.0)("dry-lab", REPO_URL, 0.25)
+        args = seen["args"]
+        assert args[:3] == (COMMIT, REPO_URL, "dry-lab")
+        assert seen["kwargs"]["approved_usd"] == 3.0
+        assert seen["kwargs"]["launch_token"] == ma.launch_token(kind, COMMIT, "dry-lab", 3.0)
+        if kind == "dry":
+            assert args[3] == 0.25  # the spend before the reservation
+
+
+# --- I3: the backend is checked on /health before the sweep --------------------------------------------
+
+
+def test_the_triton_backend_is_checked_on_health_before_each_nanoserve_sweep_and_not_vllms(cw, ma):
+    ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)
+    assert len(cw.health_calls) == 2  # the two nanoserve sweeps; the vLLM runner has no such check
+    ours = [p for p in cw.popens if p.argv[2] == "bench.run_ours"]
+    for p in ours:
+        port = int(p.argv[p.argv.index("--port") + 1])
+        assert port in cw.health_calls  # the port the server was told to listen on
+    check = json.loads(
+        (cw.host.paths.results / "dry-a" / "backend-check-sharegpt.json").read_text()
+    )
+    assert check["attention_backend"] == "triton"
+
+
+def test_a_server_that_reports_another_backend_stops_the_sweep_and_the_run(cw, ma):
+    cw.backend = "reference"
+    result = ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)
+    assert result["ok"] is False
+    assert any("attention_backend" in e and "reference" in e for e in result["errors"])
+    assert [p.argv[2] for p in cw.popens] == ["bench.run_ours"]  # no second sweep, no vLLM
+    assert (cw.popens[0].pid, signal.SIGTERM) in cw.kills  # the group was stopped at once
+    check = json.loads(
+        (cw.host.paths.results / "dry-a" / "backend-check-sharegpt.json").read_text()
+    )
+    assert check["attention_backend"] == "reference"  # the error is on the Volume, committed
+
+
+def test_the_runner_waits_for_health_and_gives_up_when_it_never_answers(cw, ma):
+    cw.health_script = [None, None, {"engine": {"attention_backend": "triton"}}]
+    ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)
+    assert len(cw.health_calls) >= 4  # three polls for the first sweep, then the second's
+    cw2 = World(ma, cw.tmp / "never")
+    cw2.health = lambda port: None
+    cw2.host.health = cw2.health
+    result = ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw2.host)
+    assert result["ok"] is False and any("/health" in e for e in result["errors"])
+    assert [p.argv[2] for p in cw2.popens] == ["bench.run_ours"]
+
+
+def test_a_health_answer_without_an_engine_stamp_is_not_a_triton_answer(cw, ma):
+    cw.health_script = [{"status": "ok"}]
+    result = ma.run_both_body("dry", COMMIT, REPO_URL, "dry-a", 0.0, cw.host)
+    assert result["ok"] is False and any("attention_backend" in e for e in result["errors"])
+
+
+# --- I4: startup timeout -------------------------------------------------------------------------------
+
+
+def test_the_paid_functions_bound_their_startup_separately(ma):
+    for name, fn in ma.app.functions.items():
+        assert fn.kwargs["startup_timeout"] == 300 < fn.kwargs["timeout"], name
+
+
+# --- I6: the ledger lives outside every checkout ---------------------------------------------------------
+
+
+def test_the_default_ledger_is_in_the_home_directory_and_the_override_needs_the_test_flag(
+    ma, monkeypatch, tmp_path
+):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("NANOSERVE_MODAL_TESTING", raising=False)
+    monkeypatch.setenv("NANOSERVE_MODAL_LEDGER", str(tmp_path / "elsewhere.json"))  # ignored
+    path = ma.ledger_path()
+    assert path == home / ".nanoserve" / "modal-ledger.json" and path.is_absolute()
+    assert ROOT not in path.parents and not path.is_relative_to(ma.REPO_ROOT)
+    monkeypatch.setenv("NANOSERVE_MODAL_TESTING", "1")
+    assert ma.ledger_path() == tmp_path / "elsewhere.json"
+
+
+def test_the_ledger_directory_is_private_and_the_file_too(ma, monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("NANOSERVE_MODAL_TESTING", raising=False)
+    path = ma.ledger_path()
+    assert (home / ".nanoserve").stat().st_mode & 0o777 == 0o700
+    mh.Ledger(path).reserve("a", 0.5)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_second_checkout_sees_the_same_ledger(load, monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("NANOSERVE_MODAL_TESTING", raising=False)
+    monkeypatch.delenv("NANOSERVE_MODAL_LEDGER", raising=False)
+    (tmp_path / "other" / "bench").mkdir(parents=True)
+    other = tmp_path / "other" / "bench" / "modal_app.py"
+    other.write_text(SOURCE.read_text(encoding="utf-8"), encoding="utf-8")
+    first = load()
+    mh.Ledger(first.ledger_path()).reserve("dry-x", 1.0)
+    second = load(source=other)  # a fresh clone elsewhere
+    assert second.REPO_ROOT != first.REPO_ROOT
+    assert second.ledger_path() == first.ledger_path()
+    assert mh.Ledger(second.ledger_path()).spent() == pytest.approx(1.0)
+    assert second.app.functions["run_both_reported"].kwargs["timeout"] == second.JOBS[
+        "reported"
+    ].timeout_s(4.0)  # and the timeouts see the spend
+
+
+# --- I7: the preflight commits as it goes and its timeout covers its inner bounds -------------------------
+
+
+def test_the_preflight_timeout_covers_the_sum_of_its_inner_bounds(ma):
+    bounds = ma.PREFLIGHT_BOUNDS_S
+    assert sum(bounds.values()) <= ma.JOBS["preflight"].max_minutes * 60
+    assert ma.app.functions["preflight_gpu"].kwargs["timeout"] >= sum(bounds.values())
+
+
+def test_every_command_of_the_preflight_has_a_bound_and_the_bounds_fit_the_timeout(cw, ma):
+    ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    assert None not in cw.timeouts
+    waits = mh.FREE_TIMEOUT_S  # the polling loop of the last check is bounded by this
+    assert sum(cw.timeouts) + waits <= ma.JOBS["preflight"].max_minutes * 60
+
+
+def test_the_preflight_commits_after_every_check(cw, ma):
+    result = ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    partials = [e for e in cw.events if e.startswith("partial ")]
+    assert [int(e.split()[1]) for e in partials][:10] == list(range(1, 11))  # one per check
+    assert cw.events.index("partial 1") < cw.events.index("partial 2")
+    assert result["ok"] is True
+
+
+def test_a_preflight_killed_in_the_middle_leaves_its_checks_on_the_volume(cw, ma):
+    cw.crash_on = " -m pytest "
+    with pytest.raises(SystemExit):
+        ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    partial = json.loads(
+        (cw.host.paths.results / "preflight-a" / "preflight-partial.json").read_text()
+    )
+    assert [c["name"] for c in partial["checks"]] == [
+        "gpu", "nvidia-smi", "checkout", "torch-nanoserve", "torch-vllm", "vllm-version",
+    ]  # fmt: skip
+    assert cw.events[-2:] != ["persist", "persist"] or cw.commits >= 7
+    last_partial = max(i for i, e in enumerate(cw.events) if e.startswith("partial "))
+    assert cw.events[last_partial] == "partial 6"  # committed at the 6th check, before the crash
+
+
+# --- I8: parsers read stdout only, behind a marker -----------------------------------------------------------
+
+
+def test_the_torch_probe_survives_noise_on_both_streams(cw, ma):
+    result = ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    assert (
+        result["ok"] is True
+    )  # the fake prints a stray line before the marker and warns on stderr after
+
+
+def test_vllm_version_is_found_among_noisy_output(cw, ma):
+    result = ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    check = next(c for c in result["checks"] if c["name"] == "vllm-version")
+    assert check["ok"] and check["version"] == pins.VLLM_VERSION
+
+
+def test_a_probe_with_no_marker_line_fails_the_check_with_what_was_printed(cw, ma):
+    cw.fail["arch_list"] = Completed(0, "warning only\n", "warning only\n")
+    result = ma.preflight_body(COMMIT, REPO_URL, "preflight-a", cw.host)
+    assert result["ok"] is False and result["checks"][-1]["name"] == "torch-nanoserve"
+
+
+def test_the_marker_parser_takes_the_last_marker_line_and_ignores_the_rest(ma):
+    text = 'x\nNANOSERVE_PROBE {"a": 1}\n{"b": 2}\nNANOSERVE_PROBE {"a": 3}\nwarn {"c": 4}\n'
+    assert ma.parse_probe(text) == {"a": 3}
+    assert ma.parse_probe("NANOSERVE_PROBE not json\n") is None
+    assert ma.parse_probe("nothing\n") is None
+    assert ma.parse_probe("NANOSERVE_PROBE [1]\n") is None  # an object, not a list
+
+
+def test_the_real_run_command_keeps_stdout_apart_from_stderr(ma, tmp_path):
+    done = ma.run_command(
+        [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr)"]
+    )
+    assert done.stdout.strip() == "out" and "err" in done.output and "out" in done.output
+
+
+# --- minors: the two surviving mutants and the notes ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "https://github.com/o/r.git extra",
+        "https://github.com/o/r.git\nrm -rf x",
+        "https://github.com/o/r.git/",
+    ],
+)
+def test_a_url_with_text_after_the_git_suffix_is_refused_in_the_container(cw, ma, bad):
+    result = ma.run_both_body("dry", COMMIT, bad, "dry-a", 0.0, cw.host)
+    assert result["ok"] is False and cw.commands == []
+
+
+def test_the_local_clone_url_check_rejects_text_after_the_suffix(ma, monkeypatch):
+    from scripts import repo_url
+
+    # the pattern is anchored with ``$``, which also matches before a final newline: only
+    # ``fullmatch`` refuses that one
+    for bad in ("https://github.com/o/r.git extra", "https://github.com/o/r.git\n"):
+        monkeypatch.setattr(repo_url, "origin_clone_url", lambda root, bad=bad: bad)
+        with pytest.raises(ma.RefusedError, match="plain https"):
+            ma.origin_clone_url()
+    monkeypatch.setattr(repo_url, "origin_clone_url", lambda root: REPO_URL)
+    assert ma.origin_clone_url() == REPO_URL
+
+
+def test_the_runbook_tells_how_to_read_a_rerun_and_what_not_to_do():
+    doc = SOURCE.read_text(encoding="utf-8").split('"""', 2)[1]
+    assert "started-attempt" in doc and "re-run" in doc
+    assert "modal container list" in doc and "nothing" in doc
+    assert "--detach" in doc
+    assert "MODAL_TOKEN" in doc

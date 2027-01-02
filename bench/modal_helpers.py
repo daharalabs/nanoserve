@@ -52,8 +52,9 @@ RATES: dict[str, float] = {
 
 # The total Sourav approved for S11 (2026-12-30: "5 dollar modal spend is approved").
 DEFAULT_CAP_USD = 5.0
-# The ledger file, under artifacts/ of the repository (git ignores it, so no spend record is
-# committed): ``default_ledger_path(repo_root)``.
+# A ledger file under artifacts/ of a repository (git ignores it): ``default_ledger_path(repo_root)``.
+# ``bench/modal_app.py`` does NOT use it any more: a fresh clone or worktree would forget the spend,
+# so the app keeps one ledger per user, ``~/.nanoserve/modal-ledger.json`` (S11 Task 6, fix round).
 LEDGER_RELATIVE_PATH = Path("artifacts") / "modal" / "ledger.json"
 
 
@@ -489,13 +490,16 @@ _PLAN_SETTINGS: dict[str, dict[str, Any]] = {
     },
     # reported: the numbers of the baseline. Provisional until Task 9.
     "reported": {
-        "max_minutes": 60.0,  # D6: visit C at most 60 minutes (a target, not a measurement)
+        # D6 said 60 minutes; the fix round of S11 Task 6 shortened it to 45 (and 100 requests per
+        # point to 60) so that fetch + visit A + visit B + this, each with its startup allowance,
+        # fit the $5 cap together. A target, not a measurement: Task 9 finalises it.
+        "max_minutes": 45.0,
         "sharegpt": {
-            "num_requests": 100,
+            "num_requests": 60,
             "rates": (1.0, 2.0, 4.0, 8.0, 16.0, math.inf),
             "warmup": 4,
         },
-        "fixed_len": {"num_requests": 100, "rates": (1.0, 4.0, 16.0, math.inf), "warmup": 4},
+        "fixed_len": {"num_requests": 60, "rates": (1.0, 4.0, 16.0, math.inf), "warmup": 4},
     },
 }
 
