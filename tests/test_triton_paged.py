@@ -4,7 +4,7 @@ The CPU tests cover dispatch and argument checks, which run before any kernel. T
 tests run the kernel on a GPU and compare its output with ``paged_attention_reference`` on a
 twin batch. They need Triton, so they run on the Kaggle T4 (``make kaggle-cuda``). The bfloat16
 cases skip on the T4 (no native bfloat16) and run on the A100 (S11), where they only record
-``measure_*_bfloat16`` until their tolerances are pinned.
+``measure_*_bfloat16``; their tolerances are pinned by R11 from the A100 measurement.
 """
 
 import pytest
@@ -42,17 +42,33 @@ KERNEL_TOL = {torch.float16: 5e-3, torch.float32: 2e-5}
 # number at least 10 times that maximum (S04 R11).
 MODEL_TOL = {torch.float16: 4e-2, torch.float32: 5e-5}
 
-# bfloat16 (S11 D7) has no measurement yet: the Kaggle T4 has no native bfloat16, so the bfloat16
-# cases skip there (the gate asks torch.cuda.is_bf16_supported(including_emulation=False)), and the
-# first run is the A100's. Until it is measured the tolerance is infinity, the S10 measurement form:
-# the test records measure_kernel_bfloat16 and measure_model_bfloat16 and asserts nothing numeric.
-# Each bound is pinned by R11 after the A100 measurement in S11 (Task 7: the smallest one-digit
-# number at least 10 times the measured maximum, with the measurement and platform in this comment),
-# and then these two tables leave the pending list of tests/test_tolerance_tables.py.
-KERNEL_TOL_BF16 = {torch.bfloat16: float("inf")}
-MODEL_TOL_BF16 = {torch.bfloat16: float("inf")}
+# bfloat16 (S11 D7): the Kaggle T4 has no native bfloat16, so these cases skip there (the gate asks
+# torch.cuda.is_bf16_supported(including_emulation=False)); the first run was the A100's.
+# Measured on 2027-01-02 on Modal, NVIDIA A100-SXM4-40GB (40960 MiB, capability (8, 0), driver
+# 620.70.10, torch 2.15.0+cu132 (CUDA 13.2), Triton 3.9.0), from the per-test records of
+# artifacts/modal/results/preflight-69094d051f-20270102T083952Z/junit-tests-cuda.xml (its
+# preflight.json keeps one value per name, not the maximum): the largest |kernel - reference| over
+# the 97 bfloat16 kernel cases was 2.44140625e-4 (measure_kernel_bfloat16; 90 of the 97 were
+# exactly 0.0, the largest is the Qwen3 head shape hq16-hkv8-d128, block size 5), so the tolerance
+# is the smallest one-digit number at least 10 times that maximum (S04 R11): 10 * 2.44140625e-4 =
+# 2.44e-3 gives 3e-3. The largest |triton - reference| over the logits of the tiny Qwen3 and the
+# tiny Gemma 3 was exactly 0.0 for both (measure_model_bfloat16), so by R11 that comparison is
+# torch.equal (assert_within with tolerance 0) and one differing element fails. The same run
+# measured float16 at 9.765625e-4 (kernel) and 3.90625e-3 (model), inside the T4 bounds above.
+KERNEL_TOL_BF16 = {torch.bfloat16: 3e-3}
+MODEL_TOL_BF16 = {torch.bfloat16: 0}
 KERNEL_TOLS = KERNEL_TOL | KERNEL_TOL_BF16
 MODEL_TOLS = MODEL_TOL | MODEL_TOL_BF16
+
+
+def assert_within(difference, exact, tolerance):
+    """R11: a tolerance of 0 (a measured 0) is ``torch.equal``, passed in as ``exact``; any other
+    tolerance bounds the maximum absolute ``difference``."""
+    if tolerance == 0:
+        assert exact, f"max abs diff {difference}"
+    else:
+        assert difference <= tolerance
+
 
 DTYPES = [torch.float16, torch.float32, torch.bfloat16]
 DTYPE_IDS = ["float16", "float32", "bfloat16"]
@@ -94,6 +110,21 @@ def kernel_inputs(batch, block_size, **overrides):
 
 def run_triton(batch, block_size, **overrides):
     return paged_attention_triton(**kernel_inputs(batch, block_size, **overrides))
+
+
+def test_a_tolerance_of_zero_is_torch_equal_and_a_bound_is_a_bound():
+    """R11: a measured 0 is compared with ``torch.equal``, so one ulp fails it; any other
+    tolerance bounds the maximum absolute difference."""
+    one = torch.tensor([1.0, 2.0], dtype=torch.bfloat16)
+    ulp = torch.nextafter(one, torch.tensor(3.0, dtype=torch.bfloat16))
+    difference = (one.float() - ulp.float()).abs().max().item()
+    assert difference > 0
+    assert_within(0.0, torch.equal(one, one.clone()), 0)
+    with pytest.raises(AssertionError, match="max abs diff"):
+        assert_within(difference, torch.equal(one, ulp), 0)
+    assert_within(difference, torch.equal(one, ulp), 1)
+    with pytest.raises(AssertionError):
+        assert_within(difference, torch.equal(one, ulp), difference / 2)
 
 
 def cpu_decode_batch():
@@ -536,6 +567,7 @@ def test_tiny_models_triton_matches_reference(record_property, monkeypatch, tmp_
     steps = [[7, 8]] + [[(3 * step + 1) % 90, (5 * step + 2) % 90] for step in range(8)]
     assert len(steps) == 1 + MODEL_DECODE_STEPS
     difference = 0.0
+    exact = True
     for number, tokens in enumerate(steps):
         logits = {}
         for name, world in worlds.items():
@@ -551,6 +583,7 @@ def test_tiny_models_triton_matches_reference(record_property, monkeypatch, tmp_
         assert torch.isfinite(logits["triton"]).all()
         step_difference = (logits["triton"].float() - logits["reference"].float()).abs().max()
         difference = max(difference, step_difference.item())
+        exact = exact and torch.equal(logits["triton"], logits["reference"])
 
     layers = worlds["triton"][0].num_layers
     assert counts == {"reference": 0, "triton": MODEL_DECODE_STEPS * layers}
@@ -560,4 +593,4 @@ def test_tiny_models_triton_matches_reference(record_property, monkeypatch, tmp_
     assert min(MODEL_PROMPTS) <= window < min(MODEL_PROMPTS) + MODEL_DECODE_STEPS
     assert max(MODEL_PROMPTS) > window
     record_property(f"measure_model_{dtype_name(dtype)}", difference)
-    assert difference <= MODEL_TOLS[dtype]
+    assert_within(difference, exact, MODEL_TOLS[dtype])
