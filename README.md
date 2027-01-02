@@ -19,12 +19,15 @@ This project is built with AI assistance. Claude writes much of the code and rev
 request; the independent review is posted on each PR as a comment titled "Automated review
 (Claude Opus)". A human approves every merge.
 
-**Status.** Sessions S01 to S10 are done. The repository holds the engine (the block allocator,
+**Status.** Sessions S01 to S11 are done. The repository holds the engine (the block allocator,
 the paged KV cache, the Qwen3 and Gemma 3 models, the scheduler, the sampler and the step loop),
 an OpenAI-compatible streaming server, a benchmark harness, a Triton paged-decode kernel for CUDA,
-and a runner that executes the CUDA tests on a free Kaggle T4. The only measured result so far is
-one row on an Apple M6 GPU (Qwen3-0.6B, ShareGPT prompts). There is no A100 number and no vLLM
-result yet; they come with session S11, which is in progress. The sections below describe the goal
+a runner that executes the CUDA tests on a free Kaggle T4, a container image, and a Modal runner
+that benchmarks nanoserve and vLLM 0.36.0 on one A100-40GB. The first A100 baseline is measured
+(Qwen3-0.6B, bfloat16, nanoserve on its Triton backend). On the ShareGPT workload, the headline,
+nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms). On the
+fixed-length workload (213 prompt tokens, 219 output tokens) it reached 6.7%. The settings, every
+sweep and the plot are in [docs/RESULTS.md](docs/RESULTS.md). The sections below describe the goal
 and the plan, and they fill in as the sessions land.
 
 ## Why this exists
@@ -91,7 +94,7 @@ flowchart LR
 | S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/sourav-dhar/nanoserve/pull/51), [#52](https://github.com/sourav-dhar/nanoserve/pull/52), [#53](https://github.com/sourav-dhar/nanoserve/pull/53), [#55](https://github.com/sourav-dhar/nanoserve/pull/55) |
 | S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/sourav-dhar/nanoserve/pull/56), [#57](https://github.com/sourav-dhar/nanoserve/pull/57) |
 | S10 | CUDA path, Triton decode kernel, Kaggle runner | ✅ done | [#59](https://github.com/sourav-dhar/nanoserve/pull/59), [#60](https://github.com/sourav-dhar/nanoserve/pull/60) |
-| S11 | Container, Modal runner, A100 baseline | 🚧 in progress | [#61](https://github.com/sourav-dhar/nanoserve/pull/61), [#62](https://github.com/sourav-dhar/nanoserve/pull/62), [#63](https://github.com/sourav-dhar/nanoserve/pull/63), [#65](https://github.com/sourav-dhar/nanoserve/pull/65) |
+| S11 | Container, Modal runner, A100 baseline | ✅ done | [#61](https://github.com/sourav-dhar/nanoserve/pull/61), [#62](https://github.com/sourav-dhar/nanoserve/pull/62), [#63](https://github.com/sourav-dhar/nanoserve/pull/63), [#65](https://github.com/sourav-dhar/nanoserve/pull/65), [#66](https://github.com/sourav-dhar/nanoserve/pull/66) |
 | S12 | Docs, figures, explainer media, tag v0.1.0 | ⏳ todo | — |
 
 **v0.2-fast**
@@ -127,12 +130,21 @@ flowchart LR
 
 ## Results
 
-Each row comes from a committed run of the harness on its stated hardware. Today the table holds
-one measured row, nanoserve on an Apple M6 GPU; the vLLM row is a placeholder until session S11
-(A100) produces a measurement. The headline comparison is throughput at equal p95 TTFT against
-vLLM on the same GPU and model.
+Each row comes from a committed run of the harness on its stated hardware: the Apple M6 row of
+session S09, and the four A100-40GB files of session S11 (nanoserve and vLLM 0.36.0, Qwen3-0.6B,
+the ShareGPT workload and a fixed-length workload, 100 requests per point). The headline
+comparison is throughput at equal p95 TTFT against vLLM on the same GPU and model. The Mac row is
+on other hardware and is part of no comparison. The sentences and the table below are generated
+from `bench/results/*.json`; [docs/RESULTS.md](docs/RESULTS.md) adds the settings of both engines,
+every sweep and the failures.
 
-![A terminal runs bench.report on the committed Apple M6 result file and prints the sweep for nanoserve with Qwen3-0.6B: the run settings, the SLO, the machine stamp, and a table of four request rates (0.05, 0.1, 0.2 and inf requests per second) with throughput, TTFT, TPOT, goodput and KV figures per point](docs/media/results-mac.gif)
+![A terminal runs bench.report on the committed A100 result files and prints the Headline section of docs/RESULTS.md: on the ShareGPT workload nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT, and on the fixed-length workload 6.7%, with a table of the at-SLO and peak output throughput of each engine](docs/media/results.gif)
+
+![Output throughput against p95 TTFT on logarithmic axes, one panel for the ShareGPT workload and one for the fixed-length workload. Each curve is one engine on one machine, with a marker for each swept request rate: nanoserve and vLLM 0.36.0 on the A100-40GB, and on the ShareGPT panel nanoserve on the Apple M6. A dashed vertical line marks the 2000 ms SLO and a cross marks a point with failed requests](docs/figures/results.svg)
+
+The vLLM figures in the table are at the highest rate swept (inf req/s, all requests at once),
+because its p95 TTFT stayed within the SLO at every rate. The nanoserve figures are at 16 req/s on
+both workloads, the highest rate whose p95 TTFT was within the SLO; at inf req/s it was not.
 
 <!-- BEGIN:results -->
 On the ShareGPT workload (the headline), nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
