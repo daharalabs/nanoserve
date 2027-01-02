@@ -149,4 +149,25 @@ Close-out PR: `docs/HANDOFF.md`, `docs/progress.yml`, this plan's Outcome note.
 
 ## Outcome
 
-To be written at the close-out.
+Written at the S11 close-out, 2027-01-02. Sources: the session ledger (`.superpowers/sdd/2026-12-30-s11-container-modal-baseline/progress.md`), the Modal spend ledger (`~/.nanoserve/modal-ledger.json`), `docs/RESULTS.md` and the JSON in `bench/results`, and the merged code; `docs/HANDOFF.md` holds the full record, including every ruling and the risks.
+
+- Shipped: PR #61 (README at the project's stage, this plan, the first GIF; `Refs #18`), PR #62 (`Dockerfile`, `docker-compose.yml`, `bench/pins.py`, the `docker` CI job; closed #15), PR #63 (engine-agnostic harness with resume, the fixed-length workload, `bench/run_vllm.py`, `bench/modal_helpers.py`, the bfloat16 CUDA cases, `scripts/repo_url.py`; `Refs #14`), PR #65 (`bench/modal_app.py`, the tolerance pins, the preflight and dry-run evidence; closed #14), PR #66 (the results generator and plot, the CI `results` job, the reported run, `docs/RESULTS.md`, the README; closed #18). This close-out is PR #67 (`Refs #18`).
+- Result: on one Modal A100-40GB, ShareGPT headline, nanoserve reached 539.0 tok/s at 16 req/s (p95 TTFT 1659.3 ms) and vLLM 0.36.0 reached 5982.1 tok/s at inf (p95 TTFT 382.8 ms): 9.0%. Fixed length: 918.0 against 13605.0, 6.7%. Both ratios are upper bounds for the sweep, because vLLM's best point within the SLO is the highest rate swept.
+- Deviation, two environments in one container: vLLM 0.36.0 needs torch 2.14.0 and nanoserve uses 2.15.0, so the image holds two venvs (D2). The design says one image; the stamps record both torch builds.
+- Deviation, the Gemma route is S10's: S11 benchmarks Qwen3-0.6B only (D12); Gemma reached the T4 in S10 through a private Kaggle dataset, and S11 did not touch it.
+- The PR split followed D1: five feature PRs (#61, #62, #63, #65, #66) and this close-out (#67). PR #64, between #63 and #65, is an unrelated docs PR that links the lab website.
+- Deviation, the bfloat16 tolerances are pinned from one A100 visit (visit A, R11, commit `bf7fe39`; Ruling T7a): D7 planned that visit B would confirm them, and no second visit re-ran the CUDA tests (visit B was the dry run of the sweeps).
+- Deviation, the reported plan runs 100 requests per point. Task 6's fix round had cut the provisional plan to 60 requests per point and a 45-minute hard timeout so that all four visits fit the $5; after the dry run the controller set 100 requests per point (it matches the Mac row; about 31 minutes of work, derived). The run took 1346.9 s.
+- Deviation, the Modal spend: Sourav approved $5. The ledger counts $2.0177 of it (fetch 0.0844, preflight 0.3236, dry run 0.4589, reported run 1.1508); Modal billed $0.00, every charge covered by credits. The first paid attempt (fetch, commit `1598870`) failed at the image build and cost nothing: a multi-line string in a `RUN` command (fix round 2).
+- Modal steps, each announced by name and approved by Sourav before it ran:
+
+| Step | Commit | Approved | Wall (s) | Ledger counted (USD) | Result |
+|---|---|---|---|---|---|
+| fetch, attempt 1 | `1598870` | yes | none | 0 | failed at the image build (lone quote in a `RUN` line); nothing spent |
+| fetch, attempt 2 | `69094d0` | go ahead with the fix | 44.3 (image build 127.7) | 0.0844 | assets on the Volume |
+| visit A, preflight | `69094d0` | yes | 292.5 | 0.3236 | A100-SXM4-40GB; both venvs sm_80; 391 CUDA tests, 0 failures; bfloat16 measured |
+| visit B, dry run | `bf7fe39` | yes | 464.9 | 0.4589 | 16 of 16 requests ok in every point, both engines |
+| visit C, reported run | `fc96363` | ye | 1346.9 | 1.1508 | 100 of 100 ok in every point, both engines |
+
+- Findings that changed the plan: `retries=0` does not stop Modal re-submitting an input, so a `started.json` guard makes a second attempt fail before any command (review C1); the preflight `measures` field keeps only the last value per name, so the bfloat16 tolerances were read from the junit files; the image build failed once on a multi-line `RUN` string, so the Dockerfile is now rendered and linted offline before any build; vLLM 0.36.0's log carried the dtype and KV capacity lines the parser expected; the CI `results` job confirmed that the SVG is byte-identical on Linux, so D16's fallback was not needed.
+- Left open on purpose: the deferred minors listed as risks 47 to 66 in `docs/HANDOFF.md`, and the to-dos for S13.
