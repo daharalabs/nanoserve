@@ -476,10 +476,11 @@ and body limits come in a later session.
 
 ## Reproduce it yourself
 
-The engine, the offline `LLM` front end, the server and the benchmark harness exist now. The steps
-below set up the development environment and run the test suite, and the Kaggle section runs the
-CUDA tests on a free T4. The Docker and Modal sections arrive with the session S11 pull requests,
-each once its commands have been run.
+The engine, the offline `LLM` front end, the server, the benchmark harness, the container image and
+the Modal runner exist now. The steps below set up the development environment and run the test
+suite on a Mac, run the CUDA tests on a Linux machine with an NVIDIA GPU or on a free Kaggle T4,
+build the container image, run the A100 benchmark on Modal, and regenerate the results files.
+Each section says which of its commands were run and which were not.
 
 <details>
 <summary>Mac (Apple Silicon, MPS)</summary>
@@ -559,6 +560,170 @@ so keep it private. The kernel attaches the dataset, finds it under `/kaggle/inp
 every file with the sha256 list in `scripts/kaggle_run.py`. A difference stops the run with exit
 code 6, and a dataset that is missing or mounted somewhere unexpected stops it with 16. The `cuda`
 and `smoke` markers do not use Gemma and need no dataset.
+
+</details>
+
+<details>
+<summary>Linux with a CUDA GPU</summary>
+
+The Triton decode kernel and the CUDA tests need an NVIDIA GPU with a CUDA driver. The lock file
+pins the CPU build of torch for Linux, so the CUDA build goes into its own environment, the same
+way `scripts/kaggle_run.py` sets up the Kaggle kernel: every dependency at the lock's version except
+torch, then the project, then torch 2.15.0 from the `cu132` wheel index (torch 2.15.0 exists for
+Python 3.12 only on that index).
+
+```bash
+git clone https://github.com/sourav-dhar/nanoserve.git
+cd nanoserve
+uv venv --python 3.12 venv
+uv export --frozen --extra dev --extra triton --no-hashes --no-emit-project \
+  | grep -v '^torch==' > /tmp/requirements.txt
+uv pip install --python venv/bin/python -r /tmp/requirements.txt
+uv pip install --python venv/bin/python --no-sources --no-deps -e .
+uv pip install --python venv/bin/python --extra-index-url https://download.pytorch.org/whl/cu132 torch==2.15.0
+venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+The last line should print `2.15.0+cu132 True`. Call `venv/bin/python` directly from here on:
+`uv run` uses the project's own `.venv`, which holds the CPU build of torch. Run the CUDA tests
+with `NANOSERVE_REQUIRE_CUDA=1`, which makes a test marked `cuda` fail, instead of being skipped,
+when there is no CUDA device:
+
+```bash
+NANOSERVE_REQUIRE_CUDA=1 TRITON_DEFAULT_FP_FUSION=1 venv/bin/python -m pytest -m "cuda and not parity" -rs
+```
+
+The parity tests (`-m "cuda and parity"`) also need the real Qwen3 and Gemma 3 weights; see the
+Kaggle section for the Gemma license. To serve on the GPU with the Triton backend, the settings
+are environment variables, the same ones that the Kaggle smoke test, `docker-compose.yml` and the
+Modal runner set:
+
+```bash
+NANOSERVE_DEVICE=cuda NANOSERVE_ATTENTION_BACKEND=triton TRITON_DEFAULT_FP_FUSION=1 \
+  MODEL_ID=Qwen/Qwen3-0.6B venv/bin/python -m nanoserve.server.api
+```
+
+`NANOSERVE_GPU_MEMORY_UTILIZATION` (0.9 in the benchmark) sets the share of free GPU memory that
+the KV cache may use. The install and test steps are the recipe that `scripts/kaggle_run.py` ran on
+a T4 (S10) and that the Modal image repeats for the A100, where the preflight ran the CUDA tests
+(S11). Only the `uv export` line was run again for this section.
+
+</details>
+
+<details>
+<summary>Docker</summary>
+
+The `Dockerfile` installs the dependencies the way the Linux section does, and it has two flavours
+chosen by the build argument `TORCH_INDEX`, the wheel index that torch comes from. The target
+below builds the CPU flavour and tags it `nanoserve:cpu-local`; the `docker` job of CI builds the
+same image and imports `nanoserve` in it. `docker-compose.yml` starts nanoserve or vLLM, one at a
+time, on a host with an NVIDIA GPU and the NVIDIA Container Toolkit:
+
+```bash
+make docker-build
+docker run --rm nanoserve:cpu-local python -c "import nanoserve"
+docker compose --profile nanoserve config -q     # parse and validate the compose file
+make docker-config                               # the same check for both profiles
+```
+
+The first `docker compose --profile nanoserve up --build` starts nanoserve on port 8000 and
+downloads the model into the named volume `nanoserve-models` (the host's `./models` directory is
+not mounted). `MAX_MODEL_LEN` in the compose file, 40960, is the context length of Qwen3-0.6B only.
+`docker compose --profile vllm up` starts the pinned `vllm/vllm-openai:v0.36.0` on port 8001.
+
+What was run in S11: `docker compose config -q` for both profiles, and the CPU build with its
+import check, which is the `docker` job of CI. The CUDA flavour of the image (`TORCH_INDEX=https://download.pytorch.org/whl/cu132`)
+and the vLLM image were not built, pulled or run. The `--model` flag form that the compose file
+passes to vLLM 0.36.0 is not verified, because that image was never started. The A100 runs used
+the Modal image of the next section, not this one. The base image `python:3.12-slim` follows the
+newest 3.12 patch release, so a rebuild can differ.
+
+</details>
+
+<details>
+<summary>Modal (the A100 baseline)</summary>
+
+`bench/modal_app.py` runs nanoserve and then vLLM 0.36.0 on one Modal A100-40GB and writes the
+result files to a Modal Volume. It needs a Modal account and the CLI (`uv tool install modal`,
+then `modal setup`). Modal bills by the second, so the runner keeps a spending ledger and refuses
+to start a paid step that would take the total past a cap of $5. The full runbook is the docstring
+at the top of `bench/modal_app.py`.
+
+Select the profile with `MODAL_PROFILE`. The runner refuses any profile except the one named in
+`EXPECTED_PROFILE` of `bench/modal_app.py`, unless `NANOSERVE_MODAL_PROFILE_OK` (or `--profile-ok`)
+names the active profile. It also refuses to import when `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET`
+is set. Run every command from the repository root, and give it a commit that is pushed to
+`origin`, because Modal clones that commit at run time:
+
+```bash
+export MODAL_PROFILE=<your profile> NANOSERVE_MODAL_PROFILE_OK=<your profile>
+modal profile current            # read-only
+COMMIT=$(git rev-parse HEAD)
+
+# 1. The model snapshot and the pinned ShareGPT file, on CPU. The first run builds the image.
+modal run bench/modal_app.py::fetch --commit $COMMIT --approved-usd <USD>
+# 2. The preflight on the A100: GPU and driver, both torch builds, the CUDA tests.
+modal run bench/modal_app.py::preflight --commit $COMMIT --approved-usd <USD>
+# 3. A dry run, then the reported run: both engines on the same A100.
+modal run bench/modal_app.py::main --commit $COMMIT --plan dry --approved-usd <USD>
+modal run bench/modal_app.py::main --commit $COMMIT --plan reported --approved-usd <USD>
+```
+
+`--approved-usd` is required. Each entrypoint estimates its own cost from the rates in
+`bench/modal_helpers.py` and refuses an approval below that estimate, or a run that would take the
+total spent plus reserved past $5. The ledger is `~/.nanoserve/modal-ledger.json`, outside every
+checkout. Do not use `modal run --detach`, which keeps the GPU function alive after Ctrl-C.
+
+The entrypoint prints the run label and downloads the run to `artifacts/modal/results/<label>/`;
+the four result files are in its `results/` subdirectory, and the runner never writes to
+`bench/results/`. After a failed run, whatever the container committed is still on the Volume:
+
+```bash
+modal volume ls nanoserve-bench-results /
+modal volume get nanoserve-bench-results /<label> artifacts/modal/results/<label>
+```
+
+After every run, whether it succeeded or not, confirm that nothing is left running. Both commands
+must list nothing:
+
+```bash
+modal app list
+modal container list
+```
+
+To publish a run, copy its result files into `bench/results/` and regenerate the results (next
+section).
+
+What S11 ran, once each, with the outcomes kept in the ledger: `fetch` failed at its first image
+build on a Dockerfile line the runner generated, which cost nothing, and succeeded after the fix;
+`preflight` and the dry run succeeded. The reported run used one A100-40GB (NVIDIA A100-SXM4-40GB,
+driver 620.70.10, 8 CPUs, 32 GiB), nanoserve (Triton backend, bfloat16) and then vLLM 0.36.0 on
+the same GPU, 100 requests per point, ShareGPT at 1, 2, 4, 8, 16 and inf req/s and a fixed-length
+workload at 1, 4, 16 and inf req/s, from a clean checkout of `main` at commit `fc96363`. It took
+1,346.9 s. Modal billed $0.00, because the account's credits covered it; the runner's conservative
+ledger counted $1.1508 for that run and $2.0177 for all of S11. The commands above were not run
+again for this section.
+
+</details>
+
+<details>
+<summary>Regenerate the results</summary>
+
+`docs/RESULTS.md`, `docs/figures/results.svg` and the marked results block of this README are
+generated from `bench/results/*.json` and from nothing else. Run again on the same files they keep
+the same bytes. The plot needs matplotlib, which is in the `bench` extra.
+
+```bash
+make results                          # write docs/RESULTS.md and docs/figures/results.svg
+make results-check                    # fail if either file no longer matches the JSON
+uv run python scripts/readme_sync.py  # rewrite the generated sections of this README
+```
+
+`make readme-check` (`uv run python scripts/readme_sync.py --check`) fails when the README is
+stale, and `make check` runs both checks with the linter and the tests. `make results` stops on a
+result file that is a checkpoint of an unfinished run. The recording at the top of the Results
+section is `docs/media/tapes/results.tape`; `vhs docs/media/tapes/results.tape` writes it again
+from the committed files.
 
 </details>
 
