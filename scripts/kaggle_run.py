@@ -58,13 +58,20 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REPO_URL = "https://github.com/sourav-dhar/nanoserve.git"
+# A run as ``python scripts/kaggle_run.py`` has only ``scripts/`` on the path; ``scripts.repo_url``
+# needs the repository root (as in readme_sync.py).
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.repo_url import CLONE_URL_RE, RepoUrlError, origin_clone_url
+
 ARTIFACTS_DIR = Path("artifacts") / "kaggle"  # relative to the working directory
 
 MARKERS = ("cuda", "cuda-parity", "record-golden", "smoke", "bench")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _NONCE_RE = re.compile(r"^[0-9A-Za-z]{1,64}$")
+_REPO_URL_RE = CLONE_URL_RE  # what ``clone_url`` returns: the kernel's shell line needs it plain
 # Kaggle's title limit as documented. The probe run measured only that a 36-character title is accepted.
 TITLE_MAX = 50
 
@@ -190,7 +197,7 @@ def kernel_title(branch: str, marker: str) -> str:
     return title
 
 
-def _check_inputs(branch: str, commit: str, marker: str, nonce: str) -> None:
+def _check_inputs(branch: str, commit: str, marker: str, nonce: str, repo_url: str) -> None:
     if marker == "bench":
         raise ValueError("the Kaggle bench marker arrives in S13")
     if marker not in MARKERS:
@@ -201,6 +208,10 @@ def _check_inputs(branch: str, commit: str, marker: str, nonce: str) -> None:
         raise ValueError(f"commit {commit!r} is not a hex sha")
     if not _NONCE_RE.fullmatch(nonce):
         raise ValueError(f"nonce {nonce!r} is not alphanumeric")
+    if not _REPO_URL_RE.fullmatch(repo_url):
+        raise ValueError(
+            "repo_url is not a plain https clone URL ending in .git"
+        )  # never echoed: it may carry a token
 
 
 def _pytest(expr: str) -> str:
@@ -210,11 +221,11 @@ def _pytest(expr: str) -> str:
     )
 
 
-def _install_commands(commit: str) -> list[str]:
+def _install_commands(commit: str, repo_url: str) -> list[str]:
     uv = "python -m uv"
     pip = f"{uv} pip install --python {VENV_PY}"
     return [
-        f"git clone --quiet {REPO_URL} {KERNEL_DIR}",
+        f"git clone --quiet {repo_url} {KERNEL_DIR}",
         f"cd {KERNEL_DIR} && git checkout --quiet {commit}",
         f'cd {KERNEL_DIR} && test "$(git rev-parse HEAD)" = "{commit}"',
         "python -m pip install --quiet uv",
@@ -380,10 +391,23 @@ if __name__ == "__main__":
 
 
 def build_kernel_files(
-    branch: str, commit: str, marker: str, user: str, timeout_min: int, nonce: str
+    branch: str,
+    commit: str,
+    marker: str,
+    user: str,
+    timeout_min: int,
+    nonce: str,
+    *,
+    repo_url: str | None = None,
 ) -> dict[str, str]:
-    """The two files to push, as ``{file name: content}``. Pure: no clock, no network."""
-    _check_inputs(branch, commit, marker, nonce)
+    """The two files to push, as ``{file name: content}``. No clock, no network.
+
+    ``repo_url`` is the https address the kernel clones; None reads it from the local ``origin``
+    (``scripts.repo_url``, risk 38), so the clone and the pinned commit come from one remote.
+    """
+    if repo_url is None:
+        repo_url = origin_clone_url(REPO_ROOT)
+    _check_inputs(branch, commit, marker, nonce, repo_url)
     title = kernel_title(branch, marker)
     metadata = {
         "id": f"{user}/{title}",
@@ -418,7 +442,7 @@ def build_kernel_files(
         f"INSTALL_CAP_S = {INSTALL_CAP_SECONDS}",
         f"PROBE_CAP_S = {PROBE_CAP_SECONDS}",
         f"DOWNLOAD_CAP_S = {DOWNLOAD_CAP_SECONDS}",
-        f"INSTALL = {_literal(_install_commands(commit))}",
+        f"INSTALL = {_literal(_install_commands(commit, repo_url))}",
         f"PROBE = {_literal(f'cd {KERNEL_DIR} && {VENV_PY} -m scripts.kaggle_probe')}",
         f"DOWNLOAD = {_literal(_download_commands(marker))}",
         f"GEMMA_LINK = {_gemma_link_command(marker)!r}",
@@ -596,9 +620,22 @@ def main(argv: list[str] | None = None) -> int:
         _say(f"{user!r} is not a valid Kaggle user name (letters, digits, '_', '.', '-')")
         return 10
     try:
+        repo_url = origin_clone_url(REPO_ROOT)  # the kernel clones what the commit was read from
+    except RepoUrlError as error:
+        _say(f"cannot name the repository to clone: {error}")
+        return 10
+    try:
         slug = kernel_slug(args.branch, args.marker)
         kernel_title(args.branch, args.marker)
-        build_kernel_files(args.branch, "0" * 40, args.marker, user, args.timeout_min, "0" * 32)
+        build_kernel_files(
+            args.branch,
+            "0" * 40,
+            args.marker,
+            user,
+            args.timeout_min,
+            "0" * 32,
+            repo_url=repo_url,
+        )
     except ValueError as error:
         _say(str(error))
         return 10
@@ -627,7 +664,9 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     nonce = uuid.uuid4().hex
-    files = build_kernel_files(args.branch, commit, args.marker, user, args.timeout_min, nonce)
+    files = build_kernel_files(
+        args.branch, commit, args.marker, user, args.timeout_min, nonce, repo_url=repo_url
+    )
     kernel_id = json.loads(files["kernel-metadata.json"])["id"]
     if args.dry_run:
         directory = Path(tempfile.mkdtemp(prefix="nanoserve-kaggle-"))

@@ -26,7 +26,7 @@ import hashlib
 import json
 import pathlib
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from huggingface_hub import hf_hub_download
@@ -107,6 +107,36 @@ def is_valid_sequence(prompt_len: int, output_len: int) -> bool:
     return not (prompt_too_short or output_too_short or prompt_too_long or combined_too_long)
 
 
+def iter_sharegpt(
+    path: str | pathlib.Path,
+    *,
+    seed: int,
+    encode: Callable[[str], list[int]],
+    expected_sha256: str | None = SHAREGPT_SHA256,
+) -> Iterator[WorkItem]:
+    """Yield the entries of the ShareGPT file that pass the filters, in the seeded order.
+
+    The file is read (and its sha256 checked, unless ``expected_sha256`` is None) when the
+    first item is asked for; the JSON stays in memory until the generator is closed or
+    exhausted. ``sample_sharegpt`` takes the first ``num_requests`` of these.
+    """
+    if expected_sha256 is not None:
+        verify_sha256(path, expected_sha256)
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    data = [e for e in data if "conversations" in e and len(e["conversations"]) >= 2]
+    random.Random(seed).shuffle(data)
+
+    for entry in data:
+        prompt = entry["conversations"][0]["value"]
+        completion = entry["conversations"][1]["value"]
+        prompt_len = len(encode(prompt))
+        output_len = len(encode(completion))
+        if not is_valid_sequence(prompt_len, output_len):
+            continue
+        yield WorkItem(prompt=prompt, prompt_len=prompt_len, max_tokens=output_len)
+
+
 def sample_sharegpt(
     path: str | pathlib.Path,
     *,
@@ -123,24 +153,11 @@ def sample_sharegpt(
     """
     if num_requests < 1:
         raise ValueError(f"num_requests must be at least 1, got {num_requests}")
-    if expected_sha256 is not None:
-        verify_sha256(path, expected_sha256)
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-    data = [e for e in data if "conversations" in e and len(e["conversations"]) >= 2]
-    random.Random(seed).shuffle(data)
-
     items: list[WorkItem] = []
-    for entry in data:
+    for item in iter_sharegpt(path, seed=seed, encode=encode, expected_sha256=expected_sha256):
+        items.append(item)
         if len(items) >= num_requests:
             break
-        prompt = entry["conversations"][0]["value"]
-        completion = entry["conversations"][1]["value"]
-        prompt_len = len(encode(prompt))
-        output_len = len(encode(completion))
-        if not is_valid_sequence(prompt_len, output_len):
-            continue
-        items.append(WorkItem(prompt=prompt, prompt_len=prompt_len, max_tokens=output_len))
     if len(items) < num_requests:
         raise ValueError(
             f"only {len(items)} entries pass the filters, fewer than the {num_requests} requested"
@@ -158,20 +175,27 @@ def workload_sha256(items: list[WorkItem]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def workload_meta(items: list[WorkItem], *, seed: int, path_sha256: str | None) -> dict:
-    """The workload fields of the results JSON."""
+def dataset_meta(path_sha256: str | None) -> dict:
+    """The fields that name the dataset and its filters (shared by every workload drawn from it)."""
     return {
-        "name": "sharegpt",
         "dataset": SHAREGPT_REPO,
         "file": SHAREGPT_FILE,
         "revision": SHAREGPT_REVISION,
         "file_sha256": path_sha256,
-        "seed": seed,
         "filters": {
             "min_len": MIN_LEN,
             "max_prompt_len": MAX_PROMPT_LEN,
             "max_total_len": MAX_TOTAL_LEN,
         },
+    }
+
+
+def workload_meta(items: list[WorkItem], *, seed: int, path_sha256: str | None) -> dict:
+    """The workload fields of the results JSON."""
+    return {
+        "name": "sharegpt",
+        **dataset_meta(path_sha256),
+        "seed": seed,
         "num_items": len(items),
         "workload_sha256": workload_sha256(items),
     }

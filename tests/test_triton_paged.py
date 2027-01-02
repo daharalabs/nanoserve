@@ -2,7 +2,9 @@
 
 The CPU tests cover dispatch and argument checks, which run before any kernel. The ``cuda``
 tests run the kernel on a GPU and compare its output with ``paged_attention_reference`` on a
-twin batch. They need Triton, so they run on the Kaggle T4 (``make kaggle-cuda``).
+twin batch. They need Triton, so they run on the Kaggle T4 (``make kaggle-cuda``). The bfloat16
+cases skip on the T4 (no native bfloat16) and run on the A100 (S11), where they only record
+``measure_*_bfloat16`` until their tolerances are pinned.
 """
 
 import pytest
@@ -24,6 +26,7 @@ from nanoserve.kv import KVCache
 from nanoserve.model import build_model
 from nanoserve.scheduler import Sequence
 from tests.engine_helpers import write_tiny_engine_checkpoint
+from tests.t4_helpers import skip_unless_native_bf16
 from tests.tiny_model import TINY_GEMMA_DIMS, random_token_ids
 
 # Measured on a Kaggle Tesla T4 (capability (7, 5), driver 580.178.04, torch 2.15.0+cu132,
@@ -39,8 +42,20 @@ KERNEL_TOL = {torch.float16: 5e-3, torch.float32: 2e-5}
 # number at least 10 times that maximum (S04 R11).
 MODEL_TOL = {torch.float16: 4e-2, torch.float32: 5e-5}
 
-DTYPES = [torch.float16, torch.float32]
-DTYPE_IDS = ["float16", "float32"]
+# bfloat16 (S11 D7) has no measurement yet: the Kaggle T4 has no native bfloat16, so the bfloat16
+# cases skip there (the gate asks torch.cuda.is_bf16_supported(including_emulation=False)), and the
+# first run is the A100's. Until it is measured the tolerance is infinity, the S10 measurement form:
+# the test records measure_kernel_bfloat16 and measure_model_bfloat16 and asserts nothing numeric.
+# Each bound is pinned by R11 after the A100 measurement in S11 (Task 7: the smallest one-digit
+# number at least 10 times the measured maximum, with the measurement and platform in this comment),
+# and then these two tables leave the pending list of tests/test_tolerance_tables.py.
+KERNEL_TOL_BF16 = {torch.bfloat16: float("inf")}
+MODEL_TOL_BF16 = {torch.bfloat16: float("inf")}
+KERNEL_TOLS = KERNEL_TOL | KERNEL_TOL_BF16
+MODEL_TOLS = MODEL_TOL | MODEL_TOL_BF16
+
+DTYPES = [torch.float16, torch.float32, torch.bfloat16]
+DTYPE_IDS = ["float16", "float32", "bfloat16"]
 
 # The head shapes of Qwen3-0.6B (16 query heads, 8 KV heads, head_dim 128) and Gemma 3 1B (4, 1,
 # 256) from their configs, and a shape whose group (3) and head_dim (24) are not powers of two.
@@ -51,6 +66,13 @@ BLOCK_SIZES = [4, 5, 12, 16]
 
 MIXED_SPECS = [(0, 6), (9, 1), (7, 3), (1, 1)]
 DECODE_SPECS = [(5, 1), (9, 1)]  # contexts of 6 and 10 tokens
+
+
+@pytest.fixture(autouse=True)
+def skip_bfloat16_without_native_support(request):
+    """A test parametrized with dtype bfloat16 skips on a GPU that lacks it (the T4)."""
+    params = getattr(getattr(request.node, "callspec", None), "params", {})
+    skip_unless_native_bf16(params.get("dtype"))
 
 
 def kernel_inputs(batch, block_size, **overrides):
@@ -270,7 +292,7 @@ def compare_with_reference(
     assert torch.isfinite(out).all()
     difference = (out.float() - ref.float()).abs().max().item()
     record_property(f"measure_kernel_{dtype_name(dtype)}", difference)
-    assert difference <= KERNEL_TOL[dtype]
+    assert difference <= KERNEL_TOLS[dtype]
     return batch, twin, snapshot
 
 
@@ -392,7 +414,7 @@ def test_kernel_output_dtype_follows_query(record_property, pool_dtype, query_dt
     assert torch.isfinite(out).all()
     difference = (out.float() - ref.float()).abs().max().item()
     record_property(f"measure_kernel_{dtype_name(query_dtype)}", difference)
-    assert difference <= KERNEL_TOL[query_dtype]
+    assert difference <= KERNEL_TOLS[query_dtype]
 
 
 @pytest.mark.cuda
@@ -538,4 +560,4 @@ def test_tiny_models_triton_matches_reference(record_property, monkeypatch, tmp_
     assert min(MODEL_PROMPTS) <= window < min(MODEL_PROMPTS) + MODEL_DECODE_STEPS
     assert max(MODEL_PROMPTS) > window
     record_property(f"measure_model_{dtype_name(dtype)}", difference)
-    assert difference <= MODEL_TOL[dtype]
+    assert difference <= MODEL_TOLS[dtype]

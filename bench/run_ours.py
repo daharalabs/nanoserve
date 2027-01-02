@@ -1,7 +1,9 @@
-"""Benchmark a nanoserve server: sample the workload, sweep the request rates, write the JSON.
+"""Benchmark an OpenAI-compatible server: sample the workload, sweep the rates, write the JSON.
 
     python -m bench.run_ours --serve ./models/Qwen__Qwen3-0.6B --num-requests 100 --rates 1,2,4,inf
     python -m bench.run_ours --base-url http://127.0.0.1:8000 --num-requests 100 --rates 1,2,4,inf
+    python -m bench.run_ours --base-url http://127.0.0.1:8001 --engine vllm --hardware "NVIDIA A100" \\
+        --stamp-json vllm-stamp.json --num-requests 100 --rates 1,2,4,inf
 
 With ``--serve MODEL_ID`` the command starts ``python -m nanoserve.server.api`` itself, on a free
 port, in its own process group, with its output in ``<out-dir>/server.log`` (never a pipe nobody
@@ -9,9 +11,19 @@ reads), waits for ``/health``, and stops the whole group when the run ends for a
 SIGTERM, then SIGKILL after ``KILL_GRACE_S``. With ``--base-url`` it uses a server that is already
 running and stops before the warmup unless that server's ``/health`` answers 200.
 
-The sample is ``warmup + num_requests * len(rates)`` ShareGPT items (``bench.sweep`` splits it);
-the results go to ``--out-dir`` under the name ``bench.sweep.result_file_name`` gives, and an
-existing file is refused (before the warmup) unless ``--overwrite`` is given.
+The sample is ``warmup + num_requests * len(rates)`` ShareGPT items (``bench.sweep`` splits it),
+or with ``--workload fixed_len`` that many prompts of exactly ``--prompt-tokens`` tokens asking for
+``--output-tokens`` (``bench.workloads.fixed_len``); the results go to ``--out-dir`` under the name
+``bench.sweep.result_file_name`` gives, and an existing file is refused (before the warmup) unless
+``--overwrite`` is given.
+
+``--engine vllm`` names the results for vLLM. This command never starts vLLM (``--serve`` is
+refused; ``python -m bench.run_vllm`` starts it, builds the stamp and calls the same sweep code,
+and both engines are started by ``serve_process``), and vLLM's ``/health`` carries no stamp, so ``--hardware`` and ``--stamp-json`` (a JSON
+object with ``engine`` and ``env``, each an object or null) supply what the file records about
+the server. After every point the partial result is written to
+``<checkpoint-dir>/<name>.partial.json`` (default ``<out-dir>/.checkpoints``); ``--resume`` keeps
+the points of such a file when it is the same run and runs the rest.
 """
 
 from __future__ import annotations
@@ -27,23 +39,33 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from bench.harness import read_health, served_model
+from bench.harness import SIDE_TIMEOUT, read_health, served_model
 from bench.sweep import check_open_files, parse_rates, run_sweep, write_results
+from bench.workloads.fixed_len import (
+    build_from_prompts,
+    check_fixed_len_totals,
+    fixed_len_meta,
+    tokenizer_codec,
+)
 from bench.workloads.sharegpt import (
     SHAREGPT_SHA256,
     WorkItem,
+    dataset_meta,
     download_sharegpt,
+    iter_sharegpt,
     sample_sharegpt,
     tokenizer_encoder,
     workload_meta,
 )
 
+ENGINES = ("nanoserve", "vllm")
+WORKLOADS = ("sharegpt", "fixed_len")
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 HOST = "127.0.0.1"
 SERVER_ARGV = [sys.executable, "-m", "nanoserve.server.api"]
@@ -55,6 +77,9 @@ STARTUP_POLL_S = 0.5
 # (130 for SIGINT, whose default handler is replaced so it takes the same path as the others).
 HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 STOP_SIGNALS = HANDLED_SIGNALS
+# Where the checkpoints of a run go by default, under ``--out-dir``: a subdirectory, so that the
+# results glob (``*.json``) never reads one, and one that git ignores for ``bench/results``.
+CHECKPOINT_SUBDIR = ".checkpoints"
 # Where a result that could not be written is saved (ignored by git).
 FAILED_DIR = Path("artifacts/bench")
 
@@ -130,8 +155,24 @@ def stop_server(proc: subprocess.Popen) -> None:
 
 
 @contextlib.contextmanager
-def start_server(model_id: str, port: int, log_path: Path) -> Iterator[subprocess.Popen]:
-    """Start the server as a child in its own session; stop its whole group on exit.
+def serve_process(
+    argv: list[str],
+    env: dict[str, str],
+    log_path: Path,
+    ready_url: str,
+    startup_timeout: float,
+    *,
+    on_start: Callable[[subprocess.Popen], None] | None = None,
+) -> Iterator[subprocess.Popen]:
+    """Start a server as a child in its own session, wait until ``ready_url`` answers 200 and
+    yield it; stop its whole group on exit, however the block ends.
+
+    Both engines come through here (``--serve`` of this command and ``bench.run_vllm``): the
+    caller owns ``argv``, ``env`` and the URL, this function owns the signal discipline and the
+    teardown. The output goes to ``log_path`` (a file, never a pipe nobody reads). ``on_start``
+    is called with the child once it runs and before the wait, so a caller can print its pid
+    while a slow startup is still going. A startup that fails (the child exits, or
+    ``startup_timeout`` seconds pass) raises ``ServerError`` after the child has been stopped.
 
     A stop signal that arrives between the spawn and the ``try`` that guarantees the teardown is
     held back and re-raised inside that ``try``, so it cannot leak the child. The signals are
@@ -139,13 +180,6 @@ def start_server(model_id: str, port: int, log_path: Path) -> Iterator[subproces
     ``pthread_sigmask``: a blocked mask is inherited across ``exec``, and the server would then
     ignore the SIGTERM that stops it.
     """
-    env = {
-        **os.environ,
-        "MODEL_ID": model_id,
-        "HOST": HOST,
-        "PORT": str(port),
-        "PYTHONUNBUFFERED": "1",
-    }
     held: list[int] = []
     handlers: dict[int, Any] = {}
     for sig in STOP_SIGNALS:
@@ -162,7 +196,7 @@ def start_server(model_id: str, port: int, log_path: Path) -> Iterator[subproces
     try:
         with open(log_path, "wb") as log:
             proc = subprocess.Popen(
-                SERVER_ARGV,
+                argv,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
@@ -174,28 +208,36 @@ def start_server(model_id: str, port: int, log_path: Path) -> Iterator[subproces
         raise
     try:
         release()
+        if on_start is not None:
+            on_start(proc)
+        wait_until_ready(proc, ready_url, startup_timeout, log_path)
         yield proc
     finally:
         stop_server(proc)
 
 
-async def wait_until_ready(
-    proc: subprocess.Popen, base_url: str, timeout: float, log_path: Path
+def wait_until_ready(
+    proc: subprocess.Popen, ready_url: str, timeout: float, log_path: Path
 ) -> None:
-    """Wait for ``/health`` to answer 200, failing at once if the child has exited."""
+    """Wait for ``ready_url`` to answer 200, failing at once if the child has exited.
+
+    The wait blocks the calling thread (nothing else runs on the loop while a server starts, and
+    a stop signal's handler still raises out of it). The body of the 200 is not read: vLLM's
+    ``/health`` is empty, nanoserve's is a stamp.
+    """
     deadline = time.monotonic() + timeout
-    async with httpx.AsyncClient() as client:
-        while True:
-            code = proc.poll()
-            if code is not None:
-                raise ServerError(f"the server exited with code {code} at startup; see {log_path}")
-            if await read_health(client, base_url) is not None:
+    while True:
+        code = proc.poll()
+        if code is not None:
+            raise ServerError(f"the server exited with code {code} at startup; see {log_path}")
+        try:
+            if httpx.get(ready_url, timeout=SIDE_TIMEOUT).status_code == 200:
                 return
-            if time.monotonic() > deadline:
-                raise ServerError(
-                    f"server startup did not finish within {timeout:g} s; see {log_path}"
-                )
-            await asyncio.sleep(STARTUP_POLL_S)
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() > deadline:
+            raise ServerError(f"server startup did not finish within {timeout:g} s; see {log_path}")
+        time.sleep(STARTUP_POLL_S)
 
 
 def _rate_text(rate: Any) -> str:
@@ -216,13 +258,9 @@ def print_point(point: dict[str, Any]) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    where = parser.add_mutually_exclusive_group()
-    where.add_argument("--base-url", help=f"a running server (default {DEFAULT_BASE_URL})")
-    where.add_argument("--serve", metavar="MODEL_ID", help="start the server on this model")
-    parser.add_argument("--port", type=int, default=0, help="with --serve; 0 asks the OS (default)")
-    parser.add_argument("--startup-timeout", type=float, default=300.0, help="seconds, --serve")
+def add_sweep_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags that describe the sample and the sweep: shared by this command and by
+    ``bench.run_vllm``, so both engines are given the same arguments by the same code."""
     parser.add_argument(
         "--dataset-path", help="a ShareGPT JSON file (default: download the pinned one)"
     )
@@ -242,13 +280,56 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--health-interval", type=float, default=0.5)
     parser.add_argument("--model-label", help="default: the served model id")
     parser.add_argument("--out-dir", type=Path, default=Path("bench/results"))
+    parser.add_argument("--overwrite", action="store_true", help="replace an existing results file")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the finished points of the run's checkpoint if it is the same run",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        help="where <name>.partial.json is kept (default: <out-dir>/.checkpoints)",
+    )
+    parser.add_argument(
+        "--workload",
+        choices=WORKLOADS,
+        default="sharegpt",
+        help="sharegpt (default) or fixed_len, which needs --prompt-tokens and --output-tokens",
+    )
+    parser.add_argument("--prompt-tokens", type=int, help="fixed_len: tokens in every prompt")
+    parser.add_argument("--output-tokens", type=int, help="fixed_len: tokens every reply asks for")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--base-url", help=f"a running server (default {DEFAULT_BASE_URL})")
+    where.add_argument("--serve", metavar="MODEL_ID", help="start the server on this model")
+    parser.add_argument("--port", type=int, default=0, help="with --serve; 0 asks the OS (default)")
+    parser.add_argument("--startup-timeout", type=float, default=300.0, help="seconds, --serve")
+    add_sweep_arguments(parser)
     parser.add_argument(
         "--server-log",
         type=Path,
         default=Path("artifacts/bench/server.log"),
         help="with --serve: where the server's output goes",
     )
-    parser.add_argument("--overwrite", action="store_true", help="replace an existing results file")
+    parser.add_argument(
+        "--engine",
+        choices=ENGINES,
+        default="nanoserve",
+        help="the engine the results are named for; vllm needs --base-url (default nanoserve)",
+    )
+    parser.add_argument(
+        "--hardware", help="the hardware label, instead of the one the server's /health gives"
+    )
+    parser.add_argument(
+        "--stamp-json",
+        type=Path,
+        help="a JSON file {'engine': {...}|null, 'env': {...}|null}: the server's stamp, "
+        "instead of /health's (vLLM's /health carries none)",
+    )
     return parser
 
 
@@ -265,6 +346,23 @@ def resolve_dataset(args: argparse.Namespace) -> tuple[Path, str | None, str | N
     expected = args.dataset_sha256 or SHAREGPT_SHA256
     expected = None if expected == "none" else expected
     return Path(args.dataset_path), expected, expected
+
+
+def load_stamp(path: Path | None) -> dict[str, Any] | None:
+    """The server stamp of ``--stamp-json``: an object with ``engine`` and ``env`` (each an
+    object or null) and nothing else; None when no file was given."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"--stamp-json {path} is not readable JSON ({error})") from error
+    if not isinstance(data, dict) or not set(data) <= {"engine", "env"}:
+        raise ValueError(f"--stamp-json {path} must be an object with only 'engine' and 'env'")
+    for key in ("engine", "env"):
+        if data.get(key) is not None and not isinstance(data[key], dict):
+            raise ValueError(f"--stamp-json {path}: {key!r} must be an object or null")
+    return {"engine": data.get("engine"), "env": data.get("env")}
 
 
 def validate_settings(args: argparse.Namespace) -> None:
@@ -284,6 +382,38 @@ def validate_settings(args: argparse.Namespace) -> None:
         raise ValueError(f"--startup-timeout must be positive, got {args.startup_timeout:g}")
     if not (math.isfinite(args.temperature) and args.temperature >= 0):
         raise ValueError(f"--temperature must be 0 or more and finite, got {args.temperature:g}")
+    if args.engine == "vllm" and args.serve is not None:
+        raise ValueError(
+            "--engine vllm cannot be combined with --serve: this command starts only nanoserve; "
+            "start vLLM yourself and pass --base-url"
+        )
+    if args.engine == "vllm" and args.hardware is None:
+        raise ValueError(
+            "--engine vllm needs --hardware (and usually --stamp-json): the label and the stamp "
+            "cannot be read from vLLM's /health, and the file would say hardware unknown"
+        )
+    if args.stamp_json is not None and args.serve is not None:
+        raise ValueError(
+            "--stamp-json cannot be combined with --serve: the server this command starts "
+            "stamps itself on /health, and the file would silently replace that stamp"
+        )
+    load_stamp(args.stamp_json)
+    if args.workload == "fixed_len":
+        for flag, value in (
+            ("--prompt-tokens", args.prompt_tokens),
+            ("--output-tokens", args.output_tokens),
+        ):
+            if value is None:
+                raise ValueError(f"--workload fixed_len needs {flag}")
+            if value < 1:
+                raise ValueError(f"{flag} must be 1 or more, got {value}")
+    else:
+        for flag, value in (
+            ("--prompt-tokens", args.prompt_tokens),
+            ("--output-tokens", args.output_tokens),
+        ):
+            if value is not None:
+                raise ValueError(f"{flag} belongs to --workload fixed_len")
 
 
 def prepare(args: argparse.Namespace, tokenizer: str) -> tuple[list[WorkItem], dict[str, Any]]:
@@ -291,18 +421,42 @@ def prepare(args: argparse.Namespace, tokenizer: str) -> tuple[list[WorkItem], d
 
     Samples ``warmup + num_requests * len(rates)`` items (the dataset's JSON is freed on return,
     before any model loads), checks that the open-file limit holds one point, and returns the
-    items with the workload record.
+    items with the workload record. With ``--workload fixed_len`` the items are fixed-length
+    prompts cut from the ShareGPT sample's prompt texts (``bench.workloads.fixed_len``, D5).
     """
     path, expected_sha, recorded_sha = resolve_dataset(args)
     total = args.warmup + args.num_requests * len(args.rates)
-    items = sample_sharegpt(
-        path,
-        num_requests=total,
-        seed=args.seed,
-        encode=tokenizer_encoder(tokenizer),
-        expected_sha256=expected_sha,
-    )
-    workload = workload_meta(items, seed=args.seed, path_sha256=recorded_sha)
+    if args.workload == "fixed_len":
+        encode, decode = tokenizer_codec(tokenizer)
+        prompts = iter_sharegpt(path, seed=args.seed, encode=encode, expected_sha256=expected_sha)
+        items, source_sha = build_from_prompts(
+            prompts,
+            encode,
+            decode,
+            num_items=total,
+            prompt_tokens=args.prompt_tokens,
+            output_tokens=args.output_tokens,
+            seed=args.seed,
+        )
+        workload = {
+            **dataset_meta(recorded_sha),
+            **fixed_len_meta(
+                items,
+                prompt_tokens=args.prompt_tokens,
+                output_tokens=args.output_tokens,
+                seed=args.seed,
+                source_sha256=source_sha,
+            ),
+        }
+    else:
+        items = sample_sharegpt(
+            path,
+            num_requests=total,
+            seed=args.seed,
+            encode=tokenizer_encoder(tokenizer),
+            expected_sha256=expected_sha,
+        )
+        workload = workload_meta(items, seed=args.seed, path_sha256=recorded_sha)
     workload["file_name"] = path.name
     workload["verified"] = recorded_sha is not None  # False: --dataset-sha256 none
     if recorded_sha != SHAREGPT_SHA256:
@@ -334,15 +488,34 @@ async def sweep_and_write(
     items: list[WorkItem],
     workload: dict[str, Any],
     server_env_overrides: dict[str, str] | None,
+    server_stamp: dict[str, Any] | None = None,
 ) -> int:
+    """Run the sweep, write the results file, return the exit code.
+
+    ``server_stamp`` (``{"engine": ..., "env": ...}``) is what the file records about the
+    server when the caller built it (``bench.run_vllm``); without it the stamp of
+    ``--stamp-json`` is used, and without that the server's ``/health``.
+    """
+
     def refuse_existing(name: str) -> None:
         target = args.out_dir / name
         if target.exists() and not args.overwrite:
             raise FileExistsError(f"{target} already exists; pass --overwrite to replace it")
 
+    check_point = None
+    if args.workload == "fixed_len":
+
+        def check_point(point: dict[str, Any]) -> None:
+            check_fixed_len_totals(
+                point,
+                num_requests=args.num_requests,
+                prompt_tokens=args.prompt_tokens,
+                output_tokens=args.output_tokens,
+            )
+
     result = await run_sweep(
         base_url,
-        engine="nanoserve",
+        engine=args.engine,
         items=items,
         workload=workload,
         rates=args.rates,
@@ -357,6 +530,12 @@ async def sweep_and_write(
         server_env_overrides=server_env_overrides,
         check_output=refuse_existing,
         progress=print_point,
+        hardware=args.hardware,
+        server_stamp=server_stamp if server_stamp is not None else load_stamp(args.stamp_json),
+        checkpoint_path=args.checkpoint_dir or args.out_dir / CHECKPOINT_SUBDIR,
+        resume=args.resume,
+        replace_checkpoint=args.overwrite,
+        check_point=check_point,
     )
     try:
         written = write_results(result, args.out_dir, overwrite=args.overwrite)
@@ -399,38 +578,67 @@ async def serve_and_run(args: argparse.Namespace) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = nanoserve_env()
     shown = " ".join(f"{k}={v}" for k, v in env.items()) or "none"
-    with start_server(args.serve, port, log_path) as proc:
+    child_env = {
+        **os.environ,
+        "MODEL_ID": args.serve,
+        "HOST": HOST,
+        "PORT": str(port),
+        "PYTHONUNBUFFERED": "1",
+    }
+
+    def announce(proc: subprocess.Popen) -> None:
         print(
             f"serving {args.serve} on {base_url} (pid {proc.pid}, log {log_path}, "
             f"NANOSERVE_*: {shown})",
             flush=True,
         )
-        await wait_until_ready(proc, base_url, args.startup_timeout, log_path)
+
+    with serve_process(
+        SERVER_ARGV,
+        child_env,
+        log_path,
+        f"{base_url}/health",
+        args.startup_timeout,
+        on_start=announce,
+    ):
         return await sweep_and_write(args, base_url, items, workload, env)
 
 
 def _on_signal(signum: int, frame: Any) -> None:
     # Ignore every stop signal before unwinding: ``make``, ``uv run`` and python all get the same
     # SIGTERM or SIGINT within a few milliseconds, and a second one landing while the first one's
-    # ``SystemExit`` is still unwinding toward ``start_server``'s finally would cut the unwind
-    # short and skip the teardown that stops the server. ``main`` restores the handlers last.
+    # ``SystemExit`` is still unwinding toward ``serve_process``'s finally would cut the unwind
+    # short and skip the teardown that stops the server. ``unwind_on_stop_signals`` restores the
+    # handlers last.
     _ignore_stop_signals()
-    raise SystemExit(128 + signum)  # unwinds through ``start_server``'s finally
+    raise SystemExit(128 + signum)  # unwinds through ``serve_process``'s finally
+
+
+@contextlib.contextmanager
+def unwind_on_stop_signals() -> Iterator[None]:
+    """For the block, SIGTERM, SIGHUP (a closed terminal) and SIGINT unwind it with exit code
+    128 plus the signal number, so a server started inside is stopped; the handlers are restored
+    on the way out."""
+    previous: dict[int, Any] = {}
+    for sig in HANDLED_SIGNALS:
+        with contextlib.suppress(ValueError):  # not the main thread: keep the default
+            previous[sig] = signal.signal(sig, _on_signal)
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    previous: dict[int, Any] = {}
     try:
         validate_settings(args)
         args.out_dir.mkdir(parents=True, exist_ok=True)
         if args.serve is not None:
             # A signal to this command must stop the server it started, so each one unwinds.
-            # SIGHUP is a closed terminal.
-            for sig in HANDLED_SIGNALS:
-                with contextlib.suppress(ValueError):  # not the main thread: keep the default
-                    previous[sig] = signal.signal(sig, _on_signal)
-            return asyncio.run(serve_and_run(args))
+            with unwind_on_stop_signals():
+                return asyncio.run(serve_and_run(args))
         return asyncio.run(run_against(args, (args.base_url or DEFAULT_BASE_URL).rstrip("/")))
     except (RuntimeError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -438,9 +646,6 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 128 + signal.SIGINT
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":
