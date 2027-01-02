@@ -14,6 +14,9 @@ The $5 that Sourav approved for S11 (2026-12-30) is enforced here, not only in p
   run is launched (``reserved_run`` does the sequence), so a run that is killed or hangs until its
   own timeout still counts in full; the measured figure replaces the reservation only when the run
   has come back;
+* ``Ledger.release`` hands a reservation back when the run failed before any GPU container billed
+  time (a wrong profile, an image build error): the entry stays in the file and a ``released``
+  entry offsets it, and a label that was already settled cannot be released;
 * ``assert_within_cap`` refuses a run whose estimate would take spent plus reserved past the cap;
 * ``timeout_seconds`` turns the remaining budget into the Modal function's timeout, so a function
   that hangs is killed before it spends more than is left.
@@ -126,7 +129,7 @@ def timeout_seconds(remaining_usd: float, hourly_usd: float) -> int:
 
 # --- the ledger ---------------------------------------------------------------------------------
 
-LEDGER_KINDS = ("spent", "reserved", "measured")
+LEDGER_KINDS = ("spent", "reserved", "measured", "released")
 
 
 def default_ledger_path(repo_root: Path | str) -> Path:
@@ -142,12 +145,15 @@ def default_ledger_path(repo_root: Path | str) -> Path:
 @dataclass(frozen=True)
 class LedgerEntry:
     """``kind`` is ``spent`` (a plain cost), ``reserved`` (the estimate of a run that was
-    launched, counted in full) or ``measured`` (the figure that replaces that run's reservation)."""
+    launched, counted in full), ``measured`` (the figure that replaces that run's reservation) or
+    ``released`` (offsets the reservation of a run that never billed; ``estimated_usd`` is the
+    amount freed and ``note`` says why)."""
 
     label: str
     wall_seconds: float
     estimated_usd: float
     kind: str = "spent"
+    note: str = ""
 
 
 def _check_entry(label: object, wall_seconds: object, estimated_usd: object, kind: object) -> None:
@@ -162,11 +168,16 @@ def _check_entry(label: object, wall_seconds: object, estimated_usd: object, kin
 
 def _total(entries: Sequence[LedgerEntry]) -> float:
     """What the entries add up to: a reservation counts in full until its label has a measured
-    entry, which replaces it (both stay in the file)."""
+    entry, which replaces it, or a released entry, which offsets it (all stay in the file)."""
     measured = {e.label: e.estimated_usd for e in entries if e.kind == "measured"}
+    released = {e.label for e in entries if e.kind == "released"}
     reserved = {e.label for e in entries if e.kind == "reserved"}
     figures = [e.estimated_usd for e in entries if e.kind == "spent"]
-    figures += [measured.get(e.label, e.estimated_usd) for e in entries if e.kind == "reserved"]
+    figures += [
+        0.0 if e.label in released else measured.get(e.label, e.estimated_usd)
+        for e in entries
+        if e.kind == "reserved"
+    ]
     figures += [usd for label, usd in measured.items() if label not in reserved]
     return math.fsum(figures)
 
@@ -203,7 +214,11 @@ class Ledger:
             raw = data["entries"]
             entries = [
                 LedgerEntry(
-                    e["label"], float(e["wall_seconds"]), float(e["estimated_usd"]), e["kind"]
+                    e["label"],
+                    float(e["wall_seconds"]),
+                    float(e["estimated_usd"]),
+                    e["kind"],
+                    str(e.get("note", "")),
                 )
                 for e in raw
             ]
@@ -214,6 +229,11 @@ class Ledger:
                 _check_entry(e.label, e.wall_seconds, e.estimated_usd, e.kind)
             except ValueError as error:
                 raise LedgerError(f"{self.path} holds a bad entry: {error}") from error
+        both = {e.label for e in entries if e.kind == "measured"} & {
+            e.label for e in entries if e.kind == "released"
+        }
+        if both:  # a run that billed cannot also have been released: fail closed
+            raise LedgerError(f"{self.path}: {sorted(both)} are both settled and released")
         return entries
 
     def entries(self) -> list[LedgerEntry]:
@@ -246,6 +266,7 @@ class Ledger:
                     "wall_seconds": e.wall_seconds,
                     "estimated_usd": e.estimated_usd,
                     "kind": e.kind,
+                    **({"note": e.note} if e.note else {}),
                 }
                 for e in entries
             ]
@@ -288,7 +309,7 @@ class Ledger:
         Call it BEFORE the run is launched. The reservation counts in full until ``settle``."""
 
         def check(entries: list[LedgerEntry]) -> None:
-            if any(e.label == label and e.kind == "reserved" for e in entries):
+            if any(e.label == label and e.kind in ("reserved", "released") for e in entries):
                 raise ValueError(f"{label!r} is already reserved")
             assert_within_cap(_total(entries), estimated_usd, cap)
 
@@ -303,8 +324,38 @@ class Ledger:
                 raise ValueError(f"no reservation for {label!r}")
             if any(e.label == label and e.kind == "measured" for e in entries):
                 raise ValueError(f"{label!r} is already settled")
+            if any(e.label == label and e.kind == "released" for e in entries):
+                raise ValueError(f"{label!r} is already released")
 
         self._add(LedgerEntry(label, wall_seconds, measured_usd, "measured"), check)
+
+    def release(self, label: str, reason: str) -> None:
+        """Hand back the reservation of ``label``, for a run that provably failed BEFORE any GPU
+        container billed time (a wrong profile, an image build error, a wrong GPU). A ``released``
+        entry offsets the reservation in ``spent()``; neither entry is deleted. ``ValueError`` when
+        there is no reservation, when the label was already settled (the run billed: that cannot
+        be undone) or already released, or when ``reason`` is empty.
+
+        Call it only with proof that nothing billed; a run that may have billed keeps its
+        reservation until ``settle``."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("release needs a reason (why nothing billed)")
+
+        def check(entries: list[LedgerEntry]) -> None:
+            reservation = [e for e in entries if e.label == label and e.kind == "reserved"]
+            if not reservation:
+                raise ValueError(f"no reservation for {label!r}")
+            if any(e.label == label and e.kind == "measured" for e in entries):
+                raise ValueError(f"{label!r} is already settled")
+            if any(e.label == label and e.kind == "released" for e in entries):
+                raise ValueError(f"{label!r} is already released")
+            freed.append(reservation[0].estimated_usd)
+
+        freed: list[float] = []
+        with self._locked():
+            entries = self._read()
+            check(entries)
+            self._write([*entries, LedgerEntry(label, 0.0, freed[0], "released", reason.strip())])
 
 
 def reserved_run(

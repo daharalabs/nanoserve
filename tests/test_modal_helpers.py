@@ -436,6 +436,96 @@ def test_a_settled_run_frees_the_rest_of_its_reservation_for_the_next(tmp_path):
     assert ledger.spent() == pytest.approx(2.0)
 
 
+# --- release: a reservation whose run never reached a GPU container (S11 Task 6, T6a) ---------
+
+
+def test_release_offsets_a_reservation_and_keeps_both_entries(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.append("earlier", 1.0, 0.5)
+    ledger.reserve("visit-a", 0.94)
+    assert ledger.spent() == pytest.approx(1.44)
+    ledger.release("visit-a", "the profile was wrong; no container started")
+    assert ledger.spent() == pytest.approx(0.5)  # the reservation no longer counts
+    assert [(e.label, e.kind) for e in ledger.entries()] == [
+        ("earlier", "spent"),
+        ("visit-a", "reserved"),
+        ("visit-a", "released"),
+    ]  # entries are never deleted
+    assert ledger.remaining() == pytest.approx(4.5)
+
+
+def test_release_records_the_reason_and_the_amount_it_frees(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.94)
+    ledger.release("visit-a", "image build failed")
+    released = [e for e in ledger.entries() if e.kind == "released"]
+    assert [(e.estimated_usd, e.note) for e in released] == [(0.94, "image build failed")]
+    assert "image build failed" in (tmp_path / "ledger.json").read_text(encoding="utf-8")
+
+
+def test_a_released_reservation_frees_the_cap_for_the_next_run(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = mh.sweep_plan("reported")  # 2.82 USD: two do not fit in 5
+    ledger.reserve("reported-1", plan.estimate_usd)
+    with pytest.raises(mh.CapError):
+        ledger.reserve("reported-2", plan.estimate_usd)
+    ledger.release("reported-1", "wrong GPU before any container")
+    ledger.reserve("reported-2", plan.estimate_usd)
+    assert ledger.spent() == pytest.approx(plan.estimate_usd)
+
+
+def test_release_refuses_a_label_that_was_already_settled(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.94)
+    ledger.settle("visit-a", 600.0, 0.5)  # the run billed time: it cannot be undone
+    with pytest.raises(ValueError, match="already settled"):
+        ledger.release("visit-a", "too late")
+    assert ledger.spent() == pytest.approx(0.5)
+    assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]
+
+
+def test_release_refuses_an_unknown_or_already_released_label(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    with pytest.raises(ValueError, match="no reservation"):
+        ledger.release("ghost", "x")
+    ledger.reserve("a", 1.0)
+    ledger.release("a", "first")
+    with pytest.raises(ValueError, match="already released"):
+        ledger.release("a", "second")
+    assert ledger.spent() == 0.0
+
+
+def test_a_released_label_cannot_be_settled_or_reserved_again(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("a", 1.0)
+    ledger.release("a", "no container")
+    with pytest.raises(ValueError, match="already released"):
+        ledger.settle("a", 1.0, 0.5)
+    with pytest.raises(ValueError, match="already reserved"):
+        ledger.reserve("a", 1.0)
+    assert ledger.spent() == 0.0
+
+
+def test_release_needs_a_reason(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("a", 1.0)
+    with pytest.raises(ValueError, match="reason"):
+        ledger.release("a", "")
+    assert ledger.spent() == pytest.approx(1.0)
+
+
+def test_a_ledger_file_that_both_settles_and_releases_a_label_is_refused(tmp_path):
+    path = tmp_path / "ledger.json"
+    entries = [
+        {"label": "a", "wall_seconds": 0.0, "estimated_usd": 1.0, "kind": "reserved"},
+        {"label": "a", "wall_seconds": 5.0, "estimated_usd": 0.5, "kind": "measured"},
+        {"label": "a", "wall_seconds": 0.0, "estimated_usd": 1.0, "kind": "released"},
+    ]
+    path.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    with pytest.raises(mh.LedgerError, match="settled and released"):
+        mh.Ledger(path).spent()
+
+
 # --- the GPU report and the check -----------------------------------------------------------------
 
 
