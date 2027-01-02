@@ -32,7 +32,7 @@ addendum). Every session reads it.
 - `FACTS.md` §0 honesty rule governs code, README, docs, website, media, and PR text.
 - No file from the reference tree is copied without review; `.env.example` is never copied (placeholders only).
 - Go-ahead from Sourav: once before creating the GitHub repo/labels/milestones/issues; every merge to `main`; any GPU run expected to cost more than **$5**.
-- Compute: Mac MPS first, Kaggle T4 for CUDA, Modal (`MODAL_PROFILE=sanitdhar`) only to record A100 numbers. Modal workspace spend limit **$40** set before the first Modal run.
+- Compute: Mac MPS first, Kaggle T4 for CUDA, Modal (`MODAL_PROFILE=sanitdhar`; superseded on 2026-12-30 by `localforindia-10` (Sourav)) only to record A100 numbers. Modal workspace spend limit **$40** set before the first Modal run.
 - Branches `feat|fix|perf|ci|docs/<issue#>-<slug>` cut from `main`; never stacked on unmerged branches; squash merge.
 - Subagents: execution on Sonnet at high effort; review and planning on Opus at extra-high effort.
 - Secrets: never print a secret value; check existence or length only.
@@ -133,6 +133,6 @@ These names are what later sessions import; they match the reference tree.
 - `nanoserve.scheduler`: `Scheduler(policy, allocator, block_size)`, `SchedulerPolicy`, `Sequence`, `SequenceStatus`, `SchedulerOutput`, `RequestTooLargeError` (new in S06).
 - `nanoserve.engine`: `LLMEngine(config)`, `LLM`, `AsyncEngine`, `sample(logits, meta, generators)`, `RequestOutput`.
 - `nanoserve.server.api`: `app`, `main()`.
-- `bench`: `run_sweep(...)`, `compute_metrics(...)`, results JSON schema `{engine, model, base_url, workload, num_requests, env, results: [BenchmarkResult]}`.
+- `bench`: `run_sweep(...)`, `compute_metrics(...)`, results JSON schema `{engine, model, base_url, workload, num_requests, env, results: [BenchmarkResult]}`. (Superseded in S09 and S11: the frozen `bench` interfaces and the results JSON are in `docs/HANDOFF.md`, "Interfaces".)
 - `scripts/readme_sync.py`: `python scripts/readme_sync.py [--check]`; sections `progress`, `results`, `stack`.
 - `scripts/kaggle_run.py`: `--branch <name> --marker <cuda|bench> [--gpu t4]` → writes `artifacts/kaggle/<branch>.log` (from S10; before S10 CUDA checks are not required).

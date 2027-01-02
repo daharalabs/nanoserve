@@ -57,7 +57,7 @@ to "Y% of vLLM".
   - Modal: A100-40GB for every reported benchmark (both engines, same GPU type, run one
     after the other in the same container image). FACTS.md already pins A100 specs.
     Modal is used only to record numbers, not to develop. Approximate cost at the time
-    of writing: A100-40GB ≈ $2.10/h, T4 ≈ $0.59/h; the Starter plan includes $30/month
+    of writing: A100-40GB ≈ $2.10/h (`modal billing rates` on 2026-12-30: $2.19/h), T4 ≈ $0.59/h; the Starter plan includes $30/month
     of credit. Budget estimate for the whole project: 12–15 A100-hours ≈ $25–35. A
     Modal workspace spend limit is set before the first run (amount: Sourav's call).
     Any single run expected to cost more than $5 needs Sourav's go-ahead.
@@ -272,7 +272,8 @@ Requested by Sourav after the design was approved. It adds to, and does not chan
   API (a notebook that clones the PR branch and runs `pytest -m cuda`), with the log
   attached to the PR.
 - **Modal** only to record the reported A100 numbers (§3), using the Modal profile
-  `sanitdhar` (`MODAL_PROFILE=sanitdhar`), under the spend rules in §6.
+  `sanitdhar` (`MODAL_PROFILE=sanitdhar`; superseded on 2026-12-30 by `localforindia-10`
+  (Sourav)), under the spend rules in §6.
 
 **README.** The README is the project's front page and is kept current:
 - *Look.* A modern, dark/light-aware layout: an animated SVG hero banner (tokens
