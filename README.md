@@ -513,3 +513,5 @@ Published figures from these sources, with the hardware each was measured on, ar
 
 Apache-2.0. See [LICENSE](LICENSE). The license keeps the original Vizuara AI Labs copyright
 notice and adds the notice of this project's author.
+
+Part of [Dahara AI Labs](https://daharalabs.com), an independent AI research lab. Read about [this project on the lab's site](https://daharalabs.com/work/nanoserve/).
