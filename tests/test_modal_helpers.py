@@ -623,7 +623,7 @@ def test_the_dry_plan_is_smaller_than_the_reported_one_and_both_fit_the_cap():
 
 
 def test_the_plans_do_not_mix_the_two_sets_of_request_counts():
-    # D5/D6: the dry run is small, the reported run is finalised in Task 9.
+    # D5/D6: the dry run is small, the reported run was finalised in S11 Task 9 from the dry run.
     assert mh.sweep_plan("dry").workloads != mh.sweep_plan("reported").workloads
 
 
@@ -1236,10 +1236,21 @@ def test_importing_modal_helpers_does_not_import_modal_torch_or_env_report():
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-# --- the reported plan after the fix round (S11 Task 6): shorter, so the four visits fit the cap ----
+# --- the reported plan, finalised in S11 Task 9 from the dry run ------------------------------------
 
 
-def test_the_reported_plan_is_45_minutes_and_fewer_requests_than_the_first_provisional_one():
+def test_the_reported_plan_is_45_minutes_and_100_requests_per_point_for_both_workloads():
+    # 100 requests per point matches the committed Apple M6 row; the hard timeout (and so the
+    # reservation) did not change from the fix round of Task 6, only the number of requests.
     plan = mh.sweep_plan("reported")
     assert plan.max_minutes == 45.0
-    assert [w.num_requests for w in plan.workloads] == [60, 60]
+    assert [w.num_requests for w in plan.workloads] == [100, 100]
+    sharegpt, fixed = plan.workloads
+    assert sharegpt.rates == (1.0, 2.0, 4.0, 8.0, 16.0, math.inf)
+    assert fixed.rates == (1.0, 4.0, 16.0, math.inf)
+    assert (sharegpt.warmup, fixed.warmup) == (4, 4)
+    assert (sharegpt.seed, fixed.seed) == (0, 0)
+    assert (fixed.prompt_tokens, fixed.output_tokens) == (213, 219)
+    assert plan.request_timeout == 600.0
+    # the hard reservation: 45 minutes, plus the 2-minute startup allowance of the Modal job
+    assert plan.estimate_usd + 2.0 * plan.hourly_usd / 60 == pytest.approx(2.2124, abs=1e-4)

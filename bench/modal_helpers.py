@@ -457,10 +457,10 @@ class WorkloadPlan:
     output_tokens: int | None = None
 
 
-# PROVISIONAL (S11 Task 5). Nothing here was measured on the A100: the dry run (Task 7, visit B)
-# measures how long a point takes, and the reported values below are finalised in Task 9 from those
-# measurements. They are small on purpose, and ``tests/test_modal_helpers.py`` only requires that
-# they fit the $5 cap.
+# The ``dry`` plan is small on purpose (S11 Task 5). The ``reported`` plan was provisional until the
+# dry run measured how long a point takes; it is finalised in S11 Task 9 from that run (see the
+# comment at ``_PLAN_SETTINGS``). ``tests/test_modal_helpers.py`` requires that every plan fits the
+# $5 cap.
 #
 # One timeout for both engines and both workloads: results with different timeouts are not
 # comparable (``bench.report.headline_ratio`` compares ``client_settings``). 600 s is the
@@ -488,18 +488,40 @@ _PLAN_SETTINGS: dict[str, dict[str, Any]] = {
         "sharegpt": {"num_requests": 16, "rates": (1.0, math.inf), "warmup": 2},
         "fixed_len": {"num_requests": 16, "rates": (1.0, math.inf), "warmup": 2},
     },
-    # reported: the numbers of the baseline. Provisional until Task 9.
+    # reported: the numbers of the baseline, finalised in S11 Task 9 from the dry run.
+    #
+    # Evidence (MEASURED on 2027-01-02 on Modal, A100-SXM4-40GB, label
+    # dry-bf7fe39795-20270102T093325Z; files under
+    # artifacts/modal/results/dry-bf7fe39795-20270102T093325Z/: outcome.json, progress.json,
+    # results/*.json, logs/): the dry run took 464.9 s of wall time in total. The nanoserve stage
+    # took 164.7 s, of which the four sweeps lasted 19.6 + 8.0 s (fixed_len) and 25.3 + 21.7 s
+    # (ShareGPT). The vLLM stage took 289.7 s, of which the four sweeps lasted 13.6 + 0.9 s and
+    # 13.9 + 2.2 s; the vLLM server start took about 116 s each (two starts). So the fixed overhead
+    # is about 350 s, and a saturated nanoserve point on ShareGPT costs about 1.5 s per request at
+    # these rates.
+    #
+    # Projection (DERIVED from those measurements, approximate, not measured): at 100 requests per
+    # point the reported plan is about 1860 s of work (about 31 minutes) = overhead 350 s +
+    # nanoserve sweeps about 1175 s + vLLM sweeps about 335 s. That fits the 45-minute hard timeout
+    # with room to spare. With the 2-minute startup allowance (33 minutes) the estimate is near
+    # 1.55 USD (DERIVED from the rate card), against the 2.2124 USD hard reservation (45 minutes
+    # plus the allowance), which is what the cap checks.
+    #
+    # Decision (controller, S11 ledger): 100 requests per point for both workloads. It matches the
+    # committed Apple M6 row's 100 requests per point and tightens the p95. Rates, warmup, seed,
+    # request timeout, SLO and the 45-minute hard timeout are unchanged; so is the reservation,
+    # which is derived from the timeout. Only the number of requests changed (it was 60).
     "reported": {
-        # D6 said 60 minutes; the fix round of S11 Task 6 shortened it to 45 (and 100 requests per
-        # point to 60) so that fetch + visit A + visit B + this, each with its startup allowance,
-        # fit the $5 cap together. A target, not a measurement: Task 9 finalises it.
+        # D6 said 60 minutes; the fix round of S11 Task 6 shortened it to 45 so that fetch + visit A
+        # + visit B + this, each with its startup allowance, fit the $5 cap together. The timeout
+        # is a ceiling on cost, not a measurement; the projection above is the expected run time.
         "max_minutes": 45.0,
         "sharegpt": {
-            "num_requests": 60,
+            "num_requests": 100,
             "rates": (1.0, 2.0, 4.0, 8.0, 16.0, math.inf),
             "warmup": 4,
         },
-        "fixed_len": {"num_requests": 60, "rates": (1.0, 4.0, 16.0, math.inf), "warmup": 4},
+        "fixed_len": {"num_requests": 100, "rates": (1.0, 4.0, 16.0, math.inf), "warmup": 4},
     },
 }
 
@@ -539,7 +561,7 @@ class SweepPlan:
 
 
 def sweep_plan(kind: Literal["dry", "reported"]) -> SweepPlan:
-    """The plan of a ``dry`` or a ``reported`` visit (provisional values, see above)."""
+    """The plan of a ``dry`` or a ``reported`` visit (see ``_PLAN_SETTINGS`` for where the values come from)."""
     if kind not in _PLAN_SETTINGS:
         raise ValueError(f"plan kind must be 'dry' or 'reported', got {kind!r}")
     settings = _PLAN_SETTINGS[kind]
