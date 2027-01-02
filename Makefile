@@ -1,13 +1,14 @@
 # nanoserve — the key commands, in one place.
 # Later sessions add more targets (serve, bench, figures, ...).
 
-.PHONY: lint test test-mps test-parity test-golden test-server smoke smoke-tiny bench bench-tiny demo readme readme-check secrets check kaggle-cuda kaggle-cuda-parity kaggle-record-golden kaggle-smoke docker-build docker-config
+.PHONY: lint test test-mps test-parity test-golden test-server smoke smoke-tiny bench bench-tiny demo readme readme-check results results-check secrets check kaggle-cuda kaggle-cuda-parity kaggle-record-golden kaggle-smoke docker-build docker-config
 
 lint:
 	uv run ruff check . && uv run ruff format --check .
 
+# The plot tests need matplotlib, which is in the bench extra.
 test:
-	uv run pytest -m "not mps and not cuda and not parity"
+	uv run --extra bench pytest -m "not mps and not cuda and not parity"
 
 test-mps:
 	uv run pytest -m "mps and not parity"
@@ -77,6 +78,16 @@ readme:
 readme-check:
 	uv run python scripts/readme_sync.py --check
 
+# docs/RESULTS.md and docs/figures/results.svg, written from bench/results/*.json by
+# scripts/make_results.py (every file in the folder; a partial result stops it). Run again on the
+# same JSON they keep the same bytes; results-check fails if either file is missing or stale.
+# The plot needs matplotlib (the bench extra).
+results:
+	uv run --extra bench python scripts/make_results.py
+
+results-check:
+	uv run --extra bench python scripts/make_results.py --check
+
 # Scan the full git history and the staged changes for secrets (needs the gitleaks binary).
 secrets:
 	gitleaks git --redact -v
@@ -122,4 +133,4 @@ docker-config:
 	docker compose --profile vllm config -q
 
 # The local gate before opening a PR.
-check: lint test readme-check
+check: lint test readme-check results-check

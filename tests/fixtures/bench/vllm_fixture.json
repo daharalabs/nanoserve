@@ -182,9 +182,20 @@
   "seed": 0,
   "server": {
     "engine": {
-      "dtype": "torch.bfloat16"
+      "dtype": "torch.bfloat16",
+      "gpu_memory_utilization": 0.9,
+      "kv_cache_gib": 0.5,
+      "kv_cache_tokens": 8192,
+      "max_model_len": 4096,
+      "torch": "0.0.0+fixture-vllm",
+      "torch_cuda": "0.0",
+      "vllm_version": "0.0.0+fixture"
     },
-    "env": null
+    "env": {
+      "gpu_name": "Test GPU (fixture)",
+      "torch": "0.0.0+fixture-vllm",
+      "vllm": "0.0.0+fixture"
+    }
   },
   "slo": {
     "tpot_ms": 200.0,

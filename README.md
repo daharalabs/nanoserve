@@ -19,12 +19,18 @@ This project is built with AI assistance. Claude writes much of the code and rev
 request; the independent review is posted on each PR as a comment titled "Automated review
 (Claude Opus)". A human approves every merge.
 
-**Status.** Sessions S01 to S10 are done. The repository holds the engine (the block allocator,
+**Status.** Sessions S01 to S11 are done. The repository holds the engine (the block allocator,
 the paged KV cache, the Qwen3 and Gemma 3 models, the scheduler, the sampler and the step loop),
 an OpenAI-compatible streaming server, a benchmark harness, a Triton paged-decode kernel for CUDA,
-and a runner that executes the CUDA tests on a free Kaggle T4. The only measured result so far is
-one row on an Apple M6 GPU (Qwen3-0.6B, ShareGPT prompts). There is no A100 number and no vLLM
-result yet; they come with session S11, which is in progress. The sections below describe the goal
+a runner that executes the CUDA tests on a free Kaggle T4, a container image, and a Modal runner
+that benchmarks nanoserve and vLLM 0.36.0 on one A100-40GB. The first A100 baseline is measured
+(Qwen3-0.6B, bfloat16, nanoserve on its Triton backend). On the ShareGPT workload, the headline,
+nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit (both at or
+below 2000 ms). On the fixed-length workload (213 prompt tokens, 219 output tokens) it reached
+6.7%. Both percentages are upper bounds for this sweep: vLLM's p95 TTFT stayed under the limit at
+every rate swept, so its figure is the highest rate swept (inf req/s, a burst of 100 requests that
+took 3.26 s and 1.61 s), not its throughput at the limit. The settings, every sweep and the plot
+are in [docs/RESULTS.md](docs/RESULTS.md). The sections below describe the goal
 and the plan, and they fill in as the sessions land.
 
 ## Why this exists
@@ -91,7 +97,7 @@ flowchart LR
 | S08 | OpenAI-compatible server, examples, smoke test, first demo | ✅ done | [#51](https://github.com/sourav-dhar/nanoserve/pull/51), [#52](https://github.com/sourav-dhar/nanoserve/pull/52), [#53](https://github.com/sourav-dhar/nanoserve/pull/53), [#55](https://github.com/sourav-dhar/nanoserve/pull/55) |
 | S09 | Benchmark harness and Mac MPS benchmark row | ✅ done | [#56](https://github.com/sourav-dhar/nanoserve/pull/56), [#57](https://github.com/sourav-dhar/nanoserve/pull/57) |
 | S10 | CUDA path, Triton decode kernel, Kaggle runner | ✅ done | [#59](https://github.com/sourav-dhar/nanoserve/pull/59), [#60](https://github.com/sourav-dhar/nanoserve/pull/60) |
-| S11 | Container, Modal runner, A100 baseline | 🚧 in progress | [#61](https://github.com/sourav-dhar/nanoserve/pull/61), [#62](https://github.com/sourav-dhar/nanoserve/pull/62), [#63](https://github.com/sourav-dhar/nanoserve/pull/63), [#65](https://github.com/sourav-dhar/nanoserve/pull/65) |
+| S11 | Container, Modal runner, A100 baseline | ✅ done | [#61](https://github.com/sourav-dhar/nanoserve/pull/61), [#62](https://github.com/sourav-dhar/nanoserve/pull/62), [#63](https://github.com/sourav-dhar/nanoserve/pull/63), [#65](https://github.com/sourav-dhar/nanoserve/pull/65), [#66](https://github.com/sourav-dhar/nanoserve/pull/66) |
 | S12 | Docs, figures, explainer media, tag v0.1.0 | ⏳ todo | — |
 
 **v0.2-fast**
@@ -127,21 +133,45 @@ flowchart LR
 
 ## Results
 
-Each row comes from a committed run of the harness on its stated hardware. Today the table holds
-one measured row, nanoserve on an Apple M6 GPU; the vLLM row is a placeholder until session S11
-(A100) produces a measurement. The headline comparison is throughput at equal p95 TTFT against
-vLLM on the same GPU and model.
+Each row comes from a committed run of the harness on its stated hardware: the Apple M6 row of
+session S09, and the four A100-40GB files of session S11 (nanoserve and vLLM 0.36.0, Qwen3-0.6B,
+the ShareGPT workload and a fixed-length workload, 100 requests per point). The headline
+comparison is throughput under the same p95 TTFT limit against vLLM on the same GPU and model. The Mac row is
+on other hardware and is part of no comparison. The sentences and the table below are generated
+from `bench/results/*.json`; [docs/RESULTS.md](docs/RESULTS.md) adds the settings of both engines,
+every sweep and the failures.
 
-![A terminal runs bench.report on the committed Apple M6 result file and prints the sweep for nanoserve with Qwen3-0.6B: the run settings, the SLO, the machine stamp, and a table of four request rates (0.05, 0.1, 0.2 and inf requests per second) with throughput, TTFT, TPOT, goodput and KV figures per point](docs/media/results-mac.gif)
+![A terminal runs bench.report on the committed A100 result files and prints the Headline section of docs/RESULTS.md: on the ShareGPT workload nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit, and on the fixed-length workload 6.7%, each with a note that the ratio is an upper bound for this sweep, and a table of the at-SLO and peak output throughput of each engine](docs/media/results.gif)
+
+![Output throughput against p95 TTFT on logarithmic axes, one panel for the ShareGPT workload and one for the fixed-length workload. Each curve is one engine on one machine, with a marker for each swept request rate: nanoserve and vLLM 0.36.0 on the A100-40GB, and on the ShareGPT panel nanoserve on the Apple M6. A dashed vertical line marks the 2000 ms SLO and a cross marks a point with failed requests](docs/figures/results.svg)
+
+The vLLM figures in the table are at the highest rate swept (inf req/s, all requests at once),
+because its p95 TTFT stayed within the SLO at every rate. That point is a burst of 100 requests
+that took 3.26 s on the ShareGPT workload and 1.61 s on the fixed-length one, with a p95 TTFT of
+382.8 ms and 294.2 ms, so the sweep never reached the limit for vLLM. Its throughput at the limit
+was not measured, and the percentages above are upper bounds for this sweep. The nanoserve figures
+are at 16 req/s on both workloads, the highest rate whose p95 TTFT was within the SLO; at inf req/s
+it was not.
 
 <!-- BEGIN:results -->
+On the ShareGPT workload (the headline), nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit (both at or below 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+
+vLLM's best point within the 2000 ms limit is the highest rate swept, inf req/s (p95 TTFT 382.8 ms, 100 requests in 3.26 s), so the sweep never reached the limit. The throughput vLLM sustains at the limit was not measured, and the ratio is an upper bound for this sweep.
+
+On the fixed-length workload (213 prompt tokens, 219 output tokens), nanoserve reached 6.7% of vLLM's output throughput under the same p95 TTFT limit (both at or below 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+
+vLLM's best point within the 2000 ms limit is the highest rate swept, inf req/s (p95 TTFT 294.2 ms, 100 requests in 1.61 s), so the sweep never reached the limit. The throughput vLLM sustains at the limit was not measured, and the ratio is an upper bound for this sweep.
+
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
 |---|---|---|---|---|---|---|---|---|---|
 | nanoserve | Apple M6 (MPS) | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 35.2 | at 0.2 req/s; inf req/s had failed requests | 253.7 | 35.2 | 1053 | [nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json](bench/results/nanoserve__apple-m6-mps__qwen-qwen3-0-6b__sharegpt.json) |
-| vLLM | — | — | — | measure with the harness | — | measure with the harness | measure with the harness | — | S11 (A100) |
+| nanoserve | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | fixed_len, 100 requests per point | 918.0 | at 16 req/s; inf req/s exceeded p95 TTFT ≤ 2000 ms | 1697.4 | 1244.3 | 19739 | [nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json](bench/results/nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json) |
+| nanoserve | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 539.0 | at 16 req/s; inf req/s exceeded p95 TTFT ≤ 2000 ms | 1659.3 | 634.6 | 19739 | [nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json](bench/results/nanoserve__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json) |
+| vLLM | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | fixed_len, 100 requests per point | 13605.0 | at inf req/s; highest rate swept | 294.2 | 13605.0 | — | [vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json](bench/results/vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__fixed-len.json) |
+| vLLM | NVIDIA A100-SXM4-40GB | Qwen/Qwen3-0.6B | sharegpt, 100 requests per point | 5982.1 | at inf req/s; highest rate swept | 382.8 | 5982.1 | — | [vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json](bench/results/vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__sharegpt.json) |
 
 <details>
-<summary>nanoserve, Apple M6 (MPS), Qwen/Qwen3-0.6B: sweep</summary>
+<summary>nanoserve, Apple M6 (MPS), Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
 
 Run: seed 0, warmup 4, 100 requests per point, rates 0.05, 0.1, 0.2, inf req/s.
 
@@ -157,6 +187,82 @@ Stamp: device mps; chip Apple M6; torch 2.15.0; nanoserve commit 642c9c4ecafd; d
 | inf | 43 / 100 | 3.0 | 9934.5 | 64857.1 | 5106.6 | 5596.6 | 0.000 | 100.0 | 98.8 | 4 | 883 |
 
 Failures: inf req/s: timeout ×57
+
+</details>
+
+<details>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, Fixed length: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve commit fc963630c745; dtype torch.bfloat16; num_kv_blocks 19739; kv_budget_bytes 40246050816.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 175.3 | 104.9 | 164.7 | 29.2 | 32.6 | 0.800 | 1.2 | 100.0 | 0 | 0 |
+| 4 | 100 / 100 | 490.5 | 800.5 | 1693.2 | 131.3 | 156.5 | 2.217 | 9.9 | 98.8 | 0 | 0 |
+| 16 | 100 / 100 | 918.0 | 830.2 | 1697.4 | 87.6 | 101.8 | 4.192 | 13.1 | 99.0 | 0 | 0 |
+| inf | 100 / 100 | 1244.3 | 1498.6 | 2539.2 | 73.5 | 77.3 | 4.261 | 13.7 | 99.7 | 0 | 0 |
+
+</details>
+
+<details>
+<summary>nanoserve, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: device cuda; GPU NVIDIA A100-SXM4-40GB; torch 2.15.0+cu132; nanoserve commit fc963630c745; dtype torch.bfloat16; num_kv_blocks 19739; kv_budget_bytes 40246050816.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 158.7 | 108.7 | 144.5 | 30.4 | 34.7 | 0.760 | 1.3 | 100.0 | 0 | 0 |
+| 2 | 100 / 100 | 306.8 | 239.5 | 372.3 | 46.1 | 64.6 | 1.304 | 3.8 | 100.0 | 0 | 0 |
+| 4 | 100 / 100 | 382.9 | 437.7 | 1057.2 | 82.1 | 407.1 | 1.512 | 5.0 | 99.3 | 0 | 0 |
+| 8 | 100 / 100 | 498.0 | 755.5 | 1549.7 | 82.7 | 616.0 | 1.692 | 4.9 | 99.6 | 0 | 0 |
+| 16 | 100 / 100 | 539.0 | 810.1 | 1659.3 | 71.5 | 666.8 | 1.872 | 5.9 | 99.6 | 0 | 0 |
+| inf | 100 / 100 | 634.6 | 1269.7 | 2313.2 | 51.1 | 255.5 | 1.855 | 5.6 | 99.7 | 0 | 0 |
+
+</details>
+
+<details>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, Fixed length: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 4, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: GPU NVIDIA A100-SXM4-40GB; vLLM 0.36.0; torch 2.14.0+cu130; dtype torch.bfloat16; max_model_len 40960; gpu_memory_utilization 0.9; kv_cache_tokens 312832; kv_cache_gib 33.99.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 183.1 | 14.9 | 17.5 | 2.5 | 2.8 | 0.836 | — | — | — | — |
+| 4 | 100 / 100 | 721.1 | 16.0 | 20.2 | 2.9 | 3.0 | 3.292 | — | — | — | — |
+| 16 | 100 / 100 | 2707.8 | 19.6 | 25.3 | 3.2 | 3.4 | 12.364 | — | — | — | — |
+| inf | 100 / 100 | 13605.0 | 229.5 | 294.2 | 6.1 | 6.2 | 62.123 | — | — | — | — |
+
+</details>
+
+<details>
+<summary>vLLM, NVIDIA A100-SXM4-40GB, Qwen/Qwen3-0.6B, ShareGPT: sweep</summary>
+
+Run: seed 0, warmup 4, 100 requests per point, rates 1, 2, 4, 8, 16, inf req/s.
+
+SLO: p95 TTFT ≤ 2000 ms; goodput counts requests with TTFT ≤ 2000 ms and TPOT ≤ 200 ms.
+
+Stamp: GPU NVIDIA A100-SXM4-40GB; vLLM 0.36.0; torch 2.14.0+cu130; dtype torch.bfloat16; max_model_len 40960; gpu_memory_utilization 0.9; kv_cache_tokens 312832; kv_cache_gib 33.99.
+
+| Rate (req/s) | OK / total | Output (tok/s) | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Goodput (req/s) | KV pool used, max (%) | KV slot utilisation, max (%) | Preemptions | Discarded tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 100 / 100 | 175.3 | 15.3 | 32.9 | 2.5 | 2.8 | 0.840 | — | — | — | — |
+| 2 | 100 / 100 | 388.6 | 15.1 | 23.0 | 2.8 | 2.9 | 1.651 | — | — | — | — |
+| 4 | 100 / 100 | 692.1 | 15.8 | 23.9 | 2.8 | 3.0 | 3.253 | — | — | — | — |
+| 8 | 100 / 100 | 1356.8 | 17.2 | 24.5 | 3.0 | 3.2 | 5.988 | — | — | — | — |
+| 16 | 100 / 100 | 2367.5 | 19.5 | 26.8 | 3.2 | 3.5 | 11.422 | — | — | — | — |
+| inf | 100 / 100 | 5982.1 | 315.0 | 382.8 | 4.8 | 15.5 | 30.676 | — | — | — | — |
 
 </details>
 <!-- END:results -->
@@ -203,7 +309,7 @@ FACTS.md defines it), and reports the point's preemptions and discarded tokens (
 away by a preemption and rebuilt on re-admission). A point with any failed request is listed with
 its failures and is excluded from the headline.
 
-**Headline.** The headline is throughput at equal p95 TTFT: the highest output throughput among
+**Headline.** The headline is throughput under the same p95 TTFT limit: the highest output throughput among
 the points with no failed request and a p95 TTFT of at most 2000 ms, with the peak throughput
 beside it. The 2000 ms is a default (`--slo-ttft-ms`), not a measured value. We apply the
 200 ms default of `--slo-tpot-ms` to each request's TPOT instead of to each inter-chunk gap
@@ -381,10 +487,11 @@ and body limits come in a later session.
 
 ## Reproduce it yourself
 
-The engine, the offline `LLM` front end, the server and the benchmark harness exist now. The steps
-below set up the development environment and run the test suite, and the Kaggle section runs the
-CUDA tests on a free T4. The Docker and Modal sections arrive with the session S11 pull requests,
-each once its commands have been run.
+The engine, the offline `LLM` front end, the server, the benchmark harness, the container image and
+the Modal runner exist now. The steps below set up the development environment and run the test
+suite on a Mac, run the CUDA tests on a Linux machine with an NVIDIA GPU or on a free Kaggle T4,
+build the container image, run the A100 benchmark on Modal, and regenerate the results files.
+Each section says which of its commands were run and which were not.
 
 <details>
 <summary>Mac (Apple Silicon, MPS)</summary>
@@ -392,13 +499,15 @@ each once its commands have been run.
 ```bash
 git clone https://github.com/sourav-dhar/nanoserve.git
 cd nanoserve
-uv sync --extra dev
+uv sync --extra dev --extra bench
 make test        # CPU tests
 make test-mps    # tests that need the Apple GPU (MPS)
 ```
 
-[uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test-mps`
-selects tests marked `mps`, the tests that need the Apple GPU.
+[uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test`
+runs with the `bench` extra (matplotlib), which the plot tests need; a plain `uv run pytest`
+without it fails those tests. `make test-mps` selects tests marked `mps`, the tests that need the
+Apple GPU.
 
 </details>
 
@@ -467,6 +576,172 @@ and `smoke` markers do not use Gemma and need no dataset.
 
 </details>
 
+<details>
+<summary>Linux with a CUDA GPU</summary>
+
+The Triton decode kernel and the CUDA tests need an NVIDIA GPU with a CUDA driver. The lock file
+pins the CPU build of torch for Linux, so the CUDA build goes into its own environment, the same
+way `scripts/kaggle_run.py` sets up the Kaggle kernel: every dependency at the lock's version except
+torch, then the project, then torch 2.15.0 from the `cu132` wheel index (torch 2.15.0 exists for
+Python 3.12 only on that index).
+
+```bash
+git clone https://github.com/sourav-dhar/nanoserve.git
+cd nanoserve
+uv venv --python 3.12 venv
+uv export --frozen --extra dev --extra triton --no-hashes --no-emit-project \
+  | grep -v '^torch==' > /tmp/requirements.txt
+uv pip install --python venv/bin/python -r /tmp/requirements.txt
+uv pip install --python venv/bin/python --no-sources --no-deps -e .
+uv pip install --python venv/bin/python --extra-index-url https://download.pytorch.org/whl/cu132 torch==2.15.0
+venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+The last line should print `2.15.0+cu132 True`. Call `venv/bin/python` directly from here on:
+`uv run` uses the project's own `.venv`, which holds the CPU build of torch. Run the CUDA tests
+with `NANOSERVE_REQUIRE_CUDA=1`, which makes a test marked `cuda` fail, instead of being skipped,
+when there is no CUDA device:
+
+```bash
+NANOSERVE_REQUIRE_CUDA=1 TRITON_DEFAULT_FP_FUSION=1 venv/bin/python -m pytest -m "cuda and not parity" -rs
+```
+
+The parity tests (`-m "cuda and parity"`) also need the real Qwen3 and Gemma 3 weights; see the
+Kaggle section for the Gemma license. To serve on the GPU with the Triton backend, the settings
+are environment variables, the same ones that the Kaggle smoke test, `docker-compose.yml` and the
+Modal runner set:
+
+```bash
+NANOSERVE_DEVICE=cuda NANOSERVE_ATTENTION_BACKEND=triton TRITON_DEFAULT_FP_FUSION=1 \
+  MODEL_ID=Qwen/Qwen3-0.6B venv/bin/python -m nanoserve.server.api
+```
+
+`NANOSERVE_GPU_MEMORY_UTILIZATION` (0.9 in the benchmark) sets the share of free GPU memory that
+the KV cache may use. The install and test steps are the recipe that `scripts/kaggle_run.py` ran on
+a T4 (S10) and that the Modal image repeats for the A100, where the preflight ran the CUDA tests
+(S11). Only the `uv export` line was run again for this section.
+
+</details>
+
+<details>
+<summary>Docker</summary>
+
+The `Dockerfile` installs the dependencies the way the Linux section does, and it has two flavours
+chosen by the build argument `TORCH_INDEX`, the wheel index that torch comes from. The target
+below builds the CPU flavour and tags it `nanoserve:cpu-local`; the `docker` job of CI builds the
+same image and imports `nanoserve` in it. `docker-compose.yml` starts nanoserve or vLLM, one at a
+time, on a host with an NVIDIA GPU and the NVIDIA Container Toolkit:
+
+```bash
+make docker-build
+docker run --rm nanoserve:cpu-local python -c "import nanoserve"
+docker compose --profile nanoserve config -q     # parse and validate the compose file
+make docker-config                               # the same check for both profiles
+```
+
+The first `docker compose --profile nanoserve up --build` starts nanoserve on port 8000 and
+downloads the model into the named volume `nanoserve-models` (the host's `./models` directory is
+not mounted). `MAX_MODEL_LEN` in the compose file, 40960, is the context length of Qwen3-0.6B only.
+`docker compose --profile vllm up` starts the pinned `vllm/vllm-openai:v0.36.0` on port 8001.
+
+What was run in S11: `docker compose config -q` for both profiles, and the CPU build with its
+import check, which is the `docker` job of CI. The CUDA flavour of the image (`TORCH_INDEX=https://download.pytorch.org/whl/cu132`)
+and the vLLM image were not built, pulled or run. The `--model` flag form that the compose file
+passes to vLLM 0.36.0 is not verified, because that image was never started. The A100 runs used
+the Modal image of the next section, not this one. The base image `python:3.12-slim` follows the
+newest 3.12 patch release, so a rebuild can differ.
+
+</details>
+
+<details>
+<summary>Modal (the A100 baseline)</summary>
+
+`bench/modal_app.py` runs nanoserve and then vLLM 0.36.0 on one Modal A100-40GB and writes the
+result files to a Modal Volume. It needs a Modal account and the CLI (`uv tool install modal`,
+then `modal setup`). Modal bills by the second, so the runner keeps a spending ledger and refuses
+to start a paid step that would take the total past a cap of $5. The full runbook is the docstring
+at the top of `bench/modal_app.py`.
+
+Select the profile with `MODAL_PROFILE`. The runner refuses any profile except the one named in
+`EXPECTED_PROFILE` of `bench/modal_app.py`, unless the active profile is named twice: in the
+environment variable `NANOSERVE_MODAL_PROFILE_OK` (checked when the file is imported) and in the
+`--profile-ok` flag of the entrypoint (checked before the run starts). The two checks read different
+places, so a profile other than the default needs both. It also refuses to import when `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET`
+is set. Run every command from the repository root, and give it a commit that is pushed to
+`origin`, because Modal clones that commit at run time:
+
+```bash
+export MODAL_PROFILE=<active-profile> NANOSERVE_MODAL_PROFILE_OK=<active-profile>
+modal profile current            # read-only
+COMMIT=$(git rev-parse HEAD)
+
+# 1. The model snapshot and the pinned ShareGPT file, on CPU. The first run builds the image.
+modal run bench/modal_app.py::fetch --commit $COMMIT --approved-usd <USD> --profile-ok <active-profile>
+# 2. The preflight on the A100: GPU and driver, both torch builds, the CUDA tests.
+modal run bench/modal_app.py::preflight --commit $COMMIT --approved-usd <USD> --profile-ok <active-profile>
+# 3. A dry run, then the reported run: both engines on the same A100.
+modal run bench/modal_app.py::main --commit $COMMIT --plan dry --approved-usd <USD> --profile-ok <active-profile>
+modal run bench/modal_app.py::main --commit $COMMIT --plan reported --approved-usd <USD> --profile-ok <active-profile>
+```
+
+`--approved-usd` is required. Each entrypoint estimates its own cost from the rates in
+`bench/modal_helpers.py` and refuses an approval below that estimate, or a run that would take the
+total spent plus reserved past $5. The ledger is `~/.nanoserve/modal-ledger.json`, outside every
+checkout. Do not use `modal run --detach`, which keeps the GPU function alive after Ctrl-C.
+
+The entrypoint prints the run label and downloads the run to `artifacts/modal/results/<label>/`;
+the four result files are in its `results/` subdirectory, and the runner never writes to
+`bench/results/`. After a failed run, whatever the container committed is still on the Volume:
+
+```bash
+modal volume ls nanoserve-bench-results /
+modal volume get nanoserve-bench-results /<label> artifacts/modal/results/<label>
+```
+
+After every run, whether it succeeded or not, confirm that nothing is left running. Both commands
+must list nothing:
+
+```bash
+modal app list
+modal container list
+```
+
+To publish a run, copy its result files into `bench/results/` and regenerate the results (next
+section).
+
+What S11 ran, once each, with the outcomes kept in the ledger: `fetch` failed at its first image
+build on a Dockerfile line the runner generated, which cost nothing, and succeeded after the fix;
+`preflight` and the dry run succeeded. The reported run used one A100-40GB (NVIDIA A100-SXM4-40GB,
+driver 620.70.10, 8 CPUs, 32 GiB), nanoserve (Triton backend, bfloat16) and then vLLM 0.36.0 on
+the same GPU, 100 requests per point, ShareGPT at 1, 2, 4, 8, 16 and inf req/s and a fixed-length
+workload at 1, 4, 16 and inf req/s, from a clean checkout of `main` at commit `fc96363`. It took
+1,346.9 s. Modal billed $0.00, because the account's credits covered it; the runner's conservative
+ledger counted $1.1508 for that run and $2.0177 for all of S11. The commands above were not run
+again for this section.
+
+</details>
+
+<details>
+<summary>Regenerate the results</summary>
+
+`docs/RESULTS.md`, `docs/figures/results.svg` and the marked results block of this README are
+generated from `bench/results/*.json` and from nothing else. Run again on the same files they keep
+the same bytes. The plot needs matplotlib, which is in the `bench` extra.
+
+```bash
+make results                          # write docs/RESULTS.md and docs/figures/results.svg
+make results-check                    # fail if either file no longer matches the JSON
+uv run python scripts/readme_sync.py  # rewrite the generated sections of this README
+```
+
+`make readme-check` (`uv run python scripts/readme_sync.py --check`) fails when the README is
+stale, and `make check` runs both checks with the linter and the tests. `make results` stops on a
+result file that is a checkpoint of an unfinished run. The recording at the top of the Results
+section is `docs/media/tapes/results.tape`; `vhs docs/media/tapes/results.tape` writes it again
+from the committed files.
+
+</details>
+
 ## Contributing
 
 Each unit of work follows the same path:
@@ -474,7 +749,7 @@ Each unit of work follows the same path:
 1. Open or pick a GitHub issue, then branch from `main` as `feat/<issue#>-<slug>` (or `fix/`,
    `perf/`, `ci/`, `docs/`).
 2. Write the tests first, then the code, for that unit only.
-3. Run `make check` (lint, tests, and the README check) locally, plus the tests the change
+3. Run `make check` (lint, tests, the README check and the results check) locally, plus the tests the change
    touches (`make test-mps`). Units that need CUDA also run on Kaggle (T4) or Modal, and the log
    goes in the PR.
 4. Open a pull request using the template: the linked issue, what changed, how it was tested,

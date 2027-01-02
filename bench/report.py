@@ -233,6 +233,10 @@ def _missing(value: Any) -> bool:
     return value is None or (isinstance(value, list | dict) and not value)
 
 
+# The two settings the design matches between the engines (design section 7). They are compared
+# only when both results carry them, because a result from before the stamp held them has neither.
+_MATCHED_SETTINGS = ("max_model_len", "gpu_memory_utilization")
+
 # The labels that read as plurals ("client settings differ"); the others take "differs".
 _PLURAL_LABELS = frozenset({"client settings"})
 
@@ -247,7 +251,8 @@ def headline_ratio(ours: dict, theirs: dict) -> tuple[float | None, str]:
     a field that is missing on both sides is not comparable ("<field> is missing on both
     sides"), because two absences would match as equal. Then ``server.engine.dtype`` must be
     resolved on both sides (a result without one is not comparable, vLLM's included) and equal,
-    and ``server.engine.attention_backend`` must be equal when both sides report one. The reason
+    and ``server.engine.attention_backend``, ``server.engine.max_model_len`` and
+    ``server.engine.gpu_memory_utilization`` must each be equal when both sides report one. The reason
     names the first field that differs. The ratio is the output throughput at the SLO of
     ``ours`` over that of ``theirs`` (the ``throughput_at_slo`` headline, not the peak).
     """
@@ -292,6 +297,14 @@ def headline_ratio(ours: dict, theirs: dict) -> tuple[float | None, str]:
     for name, ours_value, theirs_value in (
         ("server.engine.dtype", our_dtype, their_dtype),
         ("server.engine.attention_backend", our_backend, their_backend),
+        *(
+            (
+                f"server.engine.{field}",
+                _get(ours, "server", "engine", field),
+                _get(theirs, "server", "engine", field),
+            )
+            for field in _MATCHED_SETTINGS
+        ),
     ):
         if ours_value is not None and theirs_value is not None and ours_value != theirs_value:
             return None, (
@@ -424,9 +437,34 @@ def _machine_parts(engine: Any, env: dict) -> list[str]:
     return parts
 
 
+def _vllm_stamp_parts(engine: Any, env: Any) -> list[str]:
+    """The stamp of a vLLM result: its version, torch, dtype, matched settings and KV capacity.
+
+    The version and torch come from ``server.engine`` (vLLM's own venv) and fall back to
+    ``server.env``; a value the file does not carry prints as a dash.
+    """
+    engine = engine if isinstance(engine, dict) else {}
+    env = env if isinstance(env, dict) else {}
+    parts = _machine_parts(engine, env)
+    parts += [
+        f"vLLM {_num(engine.get('vllm_version', env.get('vllm')))}",
+        f"torch {_num(engine.get('torch', env.get('torch')))}",
+        f"dtype {_num(engine.get('dtype'))}",
+        f"max_model_len {_setting(engine.get('max_model_len'))}",
+        f"gpu_memory_utilization {_setting(engine.get('gpu_memory_utilization'))}",
+        f"kv_cache_tokens {_setting(engine.get('kv_cache_tokens'))}",
+        f"kv_cache_gib {_setting(engine.get('kv_cache_gib'))}",
+    ]
+    return parts
+
+
 def _stamp_line(result: dict) -> str:
     env = _get(result, "server", "env")
     engine = _get(result, "server", "engine")
+    if result.get("engine") == "vllm":
+        if not isinstance(engine, dict) and not isinstance(env, dict):
+            return "Stamp: not reported by the server."
+        return _text("Stamp: " + "; ".join(_vllm_stamp_parts(engine, env)) + ".")
     parts: list[str] = []
     if isinstance(env, dict):
         commit = env.get("git_commit")
@@ -517,7 +555,12 @@ def _details(result: dict) -> str:
     failures = _failures_line(result)
     title = ", ".join(
         _text(part)
-        for part in (_engine_name(result["engine"]), result["hardware"], result["model_label"])
+        for part in (
+            _engine_name(result["engine"]),
+            result["hardware"],
+            result["model_label"],
+            workload_title(result["workload"]),
+        )
     )
     lines = [
         "<details>",
@@ -546,9 +589,27 @@ def _details(result: dict) -> str:
     return "\n".join(lines)
 
 
-def _sentences(results: list[dict]) -> list[str]:
-    """One sentence per comparable nanoserve and vLLM pair."""
-    out: list[str] = []
+HEADLINE_WORKLOAD = "sharegpt"
+
+
+def _workload_phrase(workload: dict) -> str:
+    """The workload as the headline sentence names it, for example ``the ShareGPT workload``."""
+    name = workload.get("name")
+    if name == HEADLINE_WORKLOAD:
+        return "the ShareGPT workload (the headline)"
+    if name == "fixed_len":
+        sizes = [
+            f"{_num(workload[key])} {label} tokens"
+            for key, label in (("prompt_tokens", "prompt"), ("output_tokens", "output"))
+            if workload.get(key) is not None
+        ]
+        return "the fixed-length workload" + (f" ({', '.join(sizes)})" if sizes else "")
+    return f"the {_num(name)} workload"
+
+
+def _comparable_pairs(results: list[dict]) -> list[tuple[dict, dict, float]]:
+    """Every comparable nanoserve and vLLM pair with its ratio, the ShareGPT pairs first."""
+    pairs: list[tuple[dict, dict, float]] = []
     for ours in results:
         if ours["engine"] != "nanoserve":
             continue
@@ -556,16 +617,88 @@ def _sentences(results: list[dict]) -> list[str]:
             if theirs["engine"] != "vllm":
                 continue
             ratio, _ = headline_ratio(ours, theirs)
-            if ratio is None:
-                continue
-            limit = _setting(ours["slo"]["ttft_ms"])
-            out.append(
-                _text(
-                    f"nanoserve reached {ratio * 100:.1f}% of vLLM's output throughput at equal "
-                    f"p95 TTFT (both ≤ {limit} ms) on {ours['hardware']} / {ours['model_label']}."
-                )
-            )
-    return out
+            if ratio is not None:
+                pairs.append((ours, theirs, ratio))
+    # A stable sort: the pairs of one workload keep the order of the files.
+    pairs.sort(key=lambda pair: pair[0]["workload"].get("name") != HEADLINE_WORKLOAD)
+    return pairs
+
+
+def _sentence(ours: dict, ratio: float) -> str:
+    limit = _setting(ours["slo"]["ttft_ms"])
+    phrase = _workload_phrase(ours["workload"])
+    return _text(
+        f"On {phrase}, nanoserve reached {ratio * 100:.1f}% of vLLM's output throughput under "
+        f"the same p95 TTFT limit (both at or below {limit} ms) on "
+        f"{ours['hardware']} / {ours['model_label']}."
+    )
+
+
+def _swept_out_clause(result: dict) -> str | None:
+    """Where a result's best point within the limit is the highest rate swept, else None.
+
+    The clause names the rate, the p95 TTFT and, when the point carries them, the request count
+    and ``duration_s``, all read from the file. Such a point never had a higher rate to fail the
+    limit, so the throughput the engine sustains at the limit itself was not measured.
+    """
+    at_slo = _get(result, "headline", "throughput_at_slo")
+    if not isinstance(at_slo, dict) or at_slo.get("next_rate") is not None:
+        return None
+    rate = at_slo.get("request_rate")
+    point = next((p for p in result["points"] if p.get("request_rate") == rate), {})
+    facts = f"p95 TTFT {_num(at_slo.get('ttft_ms_p95'))} ms"
+    count, duration = point.get("num_requests"), point.get("duration_s")
+    if count is not None and duration is not None:
+        facts += f", {_num(count)} requests in {_setting(duration)} s"
+    elif count is not None:
+        facts += f", {_num(count)} requests"
+    limit = _setting(result["slo"]["ttft_ms"])
+    return (
+        f"{_engine_name(result['engine'])}'s best point within the {limit} ms limit is the "
+        f"highest rate swept, {_setting(rate)} req/s ({facts})"
+    )
+
+
+def _bound_note(ours: dict, theirs: dict) -> str | None:
+    """Says when the ratio is a bound: a best point at the highest rate swept has no higher rate
+    above it, so its engine's throughput at the limit is at least what was measured."""
+    ours_clause, theirs_clause = _swept_out_clause(ours), _swept_out_clause(theirs)
+    if ours_clause is None and theirs_clause is None:
+        return None
+    if ours_clause is not None and theirs_clause is not None:
+        return _text(
+            f"{ours_clause}, and {theirs_clause}. The sweep never reached the limit for either "
+            "engine, so the throughput either sustains at the limit was not measured and the "
+            "ratio is not a bound in either direction for this sweep."
+        )
+    if theirs_clause is not None:
+        return _text(
+            f"{theirs_clause}, so the sweep never reached the limit. The throughput vLLM "
+            "sustains at the limit was not measured, and the ratio is an upper bound for this "
+            "sweep."
+        )
+    return _text(
+        f"{ours_clause}, so the sweep never reached the limit. The throughput nanoserve "
+        "sustains at the limit was not measured, and the ratio is a lower bound for this sweep."
+    )
+
+
+def _pair_blocks(ours: dict, theirs: dict, ratio: float) -> list[str]:
+    note = _bound_note(ours, theirs)
+    return [_sentence(ours, ratio)] + ([note] if note else [])
+
+
+def _sentences(results: list[dict]) -> list[str]:
+    """The paragraphs of the headline: a sentence per comparable nanoserve and vLLM pair, each
+    naming its workload, each followed by a note when the ratio is a bound.
+
+    The ShareGPT sentence is the headline and comes first; the other workloads follow.
+    """
+    return [
+        block
+        for ours, theirs, ratio in _comparable_pairs(results)
+        for block in _pair_blocks(ours, theirs, ratio)
+    ]
 
 
 def render_results(results: list[dict]) -> str:
@@ -583,4 +716,456 @@ def render_results(results: list[dict]) -> str:
         rows.append(_placeholder_vllm_row())
     blocks.append("\n".join([_SUMMARY_HEADER, "|---|---|---|---|---|---|---|---|---|---|", *rows]))
     blocks.extend(_details(result) for result in results)
+    return "\n\n".join(blocks) + "\n"
+
+
+# --- docs/RESULTS.md ------------------------------------------------------------------------------
+
+PLOT_PATH = "figures/results.svg"  # relative to docs/RESULTS.md
+RESULTS_COMMAND = "make results"
+
+
+def workload_title(workload: dict) -> str:
+    """The workload as a heading: ``ShareGPT``, ``Fixed length``, or the name as stored."""
+    name = workload.get("name")
+    if name == HEADLINE_WORKLOAD:
+        return "ShareGPT"
+    if name == "fixed_len":
+        return "Fixed length"
+    return _num(name)
+
+
+def workload_detail(workload: dict) -> str:
+    """The sizes of a fixed-length workload, ``213 prompt, 219 output tokens``, else ``""``."""
+    prompt, output = workload.get("prompt_tokens"), workload.get("output_tokens")
+    if prompt is None or output is None:
+        return ""
+    return f"{_num(prompt)} prompt, {_num(output)} output tokens"
+
+
+def workload_order(results: list[dict]) -> list[str]:
+    """The workload names of ``results``, ShareGPT (the headline) first, then by name."""
+    names = {result["workload"].get("name") for result in results}
+    return sorted(names, key=lambda name: (name != HEADLINE_WORKLOAD, str(name)))
+
+
+def refuse_partial(results: list[dict]) -> None:
+    """A checkpoint of an unfinished run must never reach a published document."""
+    for result in results:
+        if result.get("complete") is False:
+            name = result.get(FILE_KEY, "a result")
+            raise ResultsError(f'{name} is a partial result ("complete": false)')
+
+
+def _label(result: dict) -> str:
+    """``nanoserve, NVIDIA A100-SXM4-40GB`` for a heading or a legend."""
+    return _text(f"{_engine_name(result['engine'])}, {result['hardware']}")
+
+
+def _file_link(result: dict) -> str:
+    name = result.get(FILE_KEY)
+    return DASH if name is None else f"[{_cell(name)}](../{RESULTS_DIR}/{_cell(name)})"
+
+
+def _same_or_each(results: list[dict], value: Any, unit: str = "") -> str:
+    """``600 s for every result``, or each value with the file that carries it."""
+    values = [value(result) for result in results]
+    suffix = f" {unit}" if unit else ""
+    if all(item == values[0] for item in values):
+        return f"{_setting(values[0])}{suffix} for every result"
+    return ", ".join(
+        f"{_setting(item)}{suffix} ({_text(result.get(FILE_KEY, '?'))})"
+        for item, result in zip(values, results, strict=True)
+    )
+
+
+def _md_headline(results: list[dict]) -> list[str]:
+    pairs = _comparable_pairs(results)
+    blocks: list[str] = []
+    if not any(result["engine"] == "vllm" for result in results):
+        blocks.append(
+            "No vLLM result is in bench/results, so this document makes no comparison with vLLM. "
+            "The sweeps below are nanoserve's alone."
+        )
+    elif not pairs:
+        blocks.append(
+            "No nanoserve result and vLLM result are comparable, so no ratio is given; "
+            "the Not compared section says why."
+        )
+    for ours, theirs, ratio in pairs:
+        blocks.extend(_pair_blocks(ours, theirs, ratio))
+    if pairs:
+        rows = [
+            (
+                "| Workload | Hardware | nanoserve at SLO (tok/s) | vLLM at SLO (tok/s) "
+                "| nanoserve / vLLM | nanoserve peak (tok/s) | vLLM peak (tok/s) |"
+            ),
+            "|---|---|---|---|---|---|---|",
+        ]
+        at_slo = ("headline", "throughput_at_slo", "output_throughput")
+        peak = ("headline", "peak", "output_throughput")
+        for ours, theirs, ratio in pairs:
+            rows.append(
+                _row(
+                    [
+                        _cell(workload_title(ours["workload"])),
+                        _cell(ours["hardware"]),
+                        _cell(_num(_get(ours, *at_slo))),
+                        _cell(_num(_get(theirs, *at_slo))),
+                        f"{ratio * 100:.1f}%",
+                        _cell(_num(_get(ours, *peak))),
+                        _cell(_num(_get(theirs, *peak))),
+                    ]
+                )
+            )
+        blocks.append("\n".join(rows))
+        blocks.append(
+            "The headline is the highest output throughput among the sweep points of the ShareGPT "
+            "workload that had no failed request and a p95 TTFT at or below the SLO, with the "
+            "peak output throughput of any point beside it. The fixed-length workload is "
+            "reported beside it, not in place of it. Both engines are held to the same p95 TTFT "
+            "limit; the p95 TTFT each one measured at its at-SLO point is in the sweeps below "
+            "and can be well under the limit. The percentage is arithmetic on the two measured "
+            "at-SLO columns, not a separate measurement."
+        )
+    return blocks
+
+
+def _md_slo(results: list[dict]) -> list[str]:
+    slos = sorted({(r["slo"]["ttft_ms"], r["slo"]["tpot_ms"]) for r in results})
+    blocks = []
+    for ttft, tpot in slos:
+        files = [
+            _text(r.get(FILE_KEY, "?"))
+            for r in results
+            if (r["slo"]["ttft_ms"], r["slo"]["tpot_ms"]) == (ttft, tpot)
+        ]
+        scope = "" if len(slos) == 1 else f" For {', '.join(files)}:"
+        blocks.append(
+            f"The SLO is p95 TTFT ≤ {_setting(ttft)} ms.{scope} Goodput counts the requests "
+            f"with TTFT ≤ {_setting(ttft)} ms and TPOT ≤ {_setting(tpot)} ms. Both limits are "
+            "defaults of the harness, not measurements."
+        )
+    return blocks
+
+
+def _engine_dict(result: dict) -> dict:
+    engine = _get(result, "server", "engine")
+    return engine if isinstance(engine, dict) else {}
+
+
+def _kv_capacity(result: dict) -> str:
+    engine = _engine_dict(result)
+    if result["engine"] == "vllm":
+        tokens, gib = engine.get("kv_cache_tokens"), engine.get("kv_cache_gib")
+        if tokens is None and gib is None:
+            return DASH
+        return f"{_setting(tokens)} tokens; {_setting(gib)} GiB"
+    blocks, budget = engine.get("num_kv_blocks"), engine.get("kv_budget_bytes")
+    if blocks is None and budget is None:
+        return DASH
+    size = engine.get("block_size")
+    text = f"{_setting(blocks)} blocks"
+    if isinstance(blocks, int) and isinstance(size, int):
+        text += f" of {size} tokens = {blocks * size} tokens (blocks x {size}, derived)"
+    return f"{text}; kv_budget_bytes {_setting(budget)}"
+
+
+def _version(result: dict) -> str:
+    engine = _engine_dict(result)
+    env = _get(result, "server", "env")
+    env = env if isinstance(env, dict) else {}
+    if result["engine"] == "vllm":
+        return f"vLLM {_num(engine.get('vllm_version', env.get('vllm')))}"
+    return f"nanoserve {_num(env.get('nanoserve'))}"
+
+
+def _strip_port(argv: list) -> str:
+    """The command line of the vLLM server without ``--port N`` (the port is chosen per run)."""
+    kept: list[str] = []
+    skip = False
+    for item in argv:
+        if skip:
+            skip = False
+        elif item == "--port":
+            skip = True
+        else:
+            kept.append(str(item))
+    return " ".join(kept)
+
+
+def _defaults_note(results: list[dict]) -> str:
+    """Only two settings are matched; the rest are each engine's default (or the logged override)."""
+    overrides: dict[str, list[str]] = {}
+    for result in results:
+        env = result.get("server_env_overrides")
+        if result["engine"] == "nanoserve" and isinstance(env, dict) and env:
+            text = ", ".join(f"{_text(key)}={_text(value)}" for key, value in sorted(env.items()))
+            overrides.setdefault(text, []).append(_text(result.get(FILE_KEY, "?")))
+    text = (
+        "Only max_model_len and gpu_memory_utilization are matched. Every other engine setting, "
+        "including the scheduler limits on running sequences and batched tokens, is that "
+        "engine's own default: vLLM is started with the command line above"
+    )
+    if not overrides:
+        return text + "."
+    for index, (listed, files) in enumerate(overrides.items()):
+        scope = "" if len(overrides) == 1 else f" ({', '.join(files)})"
+        text += ", and " if index == 0 else "; and "
+        text += f"nanoserve{scope} with the environment overrides {listed}"
+    return text + "."
+
+
+def _md_settings(results: list[dict]) -> list[str]:
+    engines = [
+        (
+            "| Engine | Hardware | Workload | Version | dtype | Attention backend | max_model_len "
+            "| gpu_memory_utilization | KV capacity as logged |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    runs = [
+        "| Engine | Hardware | Workload | Requests per point | Rates (req/s) | Workload hash |",
+        "|---|---|---|---|---|---|",
+    ]
+    for result in results:
+        engine = _engine_dict(result)
+        workload = result["workload"]
+        head = [
+            _cell(_engine_name(result["engine"])),
+            _cell(result["hardware"]),
+            _cell(workload_title(workload)),
+        ]
+        engines.append(
+            _row(
+                [
+                    *head,
+                    _cell(_version(result)),
+                    _cell(_num(engine.get("dtype"))),
+                    _cell(_num(engine.get("attention_backend"))),
+                    _cell(_setting(engine.get("max_model_len"))),
+                    _cell(_setting(engine.get("gpu_memory_utilization"))),
+                    _cell(_kv_capacity(result)),
+                ]
+            )
+        )
+        runs.append(
+            _row(
+                [
+                    *head,
+                    _cell(_setting(workload["num_requests"])),
+                    _cell(", ".join(_setting(rate) for rate in _rates(result))),
+                    _cell(str(workload["workload_sha256"])[:12]),
+                ]
+            )
+        )
+    timeout = _same_or_each(results, lambda r: _get(r, "client_settings", "request_timeout_s"), "s")
+    interval = _same_or_each(
+        results, lambda r: _get(r, "client_settings", "health_interval_s"), "s"
+    )
+    warmup = _same_or_each(results, lambda r: r["warmup"], "requests")
+    seed = _same_or_each(results, lambda r: r["seed"])
+    blocks = [
+        "\n".join(engines),
+        (
+            "Matched means the same number was passed to both engines (max_model_len and "
+            "gpu_memory_utilization), not the same KV capacity: each engine sizes its KV cache from "
+            "that number in its own way, and the last column is the capacity each one logged. A "
+            "dash means the result file carries no value."
+        ),
+        "\n".join(runs),
+        (
+            f"Request timeout: {timeout}.\n\nHealth poll interval: {interval}.\n\n"
+            f"Warmup: {warmup}.\n\nSeed: {seed}."
+        ),
+        (
+            "A ratio is given only for a pair that agrees on hardware, workload, SLO, request, "
+            "rates, seed, warmup, model label, client settings and dtype. The attention backend, "
+            "max_model_len and gpu_memory_utilization must also agree, but each is compared only "
+            "when both results carry it "
+            "(`bench.report.headline_ratio`)."
+        ),
+    ]
+    commands: dict[str, list[str]] = {}
+    for result in results:
+        argv = _engine_dict(result).get("argv")
+        if result["engine"] == "vllm" and isinstance(argv, list) and argv:
+            commands.setdefault(_text(_strip_port(argv)), []).append(
+                _text(result.get(FILE_KEY, "?"))
+            )
+    for command, files in commands.items():
+        scope = "" if len(commands) == 1 else f" of {', '.join(files)}"
+        blocks.append(f"The vLLM server command line{scope}, without its port: `{command}`.")
+    blocks.append(_defaults_note(results))
+    return blocks
+
+
+def _md_sweeps(results: list[dict]) -> list[str]:
+    blocks: list[str] = []
+    for name in workload_order(results):
+        group = [r for r in results if r["workload"].get("name") == name]
+        detail = workload_detail(group[0]["workload"])
+        title = workload_title(group[0]["workload"])
+        blocks.append(f"### {title}" + (f" ({detail})" if detail else ""))
+        for result in group:
+            blocks.append(
+                "\n".join(
+                    [
+                        f"#### {_label(result)}, {_text(result['model_label'])}",
+                        "",
+                        _stamp_line(result),
+                        "",
+                        _POINT_HEADER,
+                        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+                        *(_point_row(point) for point in result["points"]),
+                    ]
+                )
+            )
+    return blocks
+
+
+def _md_failures(results: list[dict]) -> list[str]:
+    lines = []
+    for result in results:
+        line = _failures_line(result)
+        if line is not None:
+            lines.append(
+                f"- {_label(result)}, {workload_title(result['workload'])}: "
+                f"{line[len('Failures: ') :]}"
+            )
+    if not lines:
+        return ["Every request of every sweep point succeeded."]
+    return [
+        (
+            "A point with a failed request is left out of the headline. Each reason is the text the "
+            "harness recorded, shortened."
+        ),
+        "\n".join(lines),
+    ]
+
+
+def _commit_text(commit: Any, dirty: Any) -> str:
+    if commit is None:
+        return DASH
+    return str(commit)[:12] + (" (dirty)" if dirty is True else "")
+
+
+def _server_software(result: dict) -> str:
+    if result["engine"] == "vllm":
+        return _version(result)
+    commit = _commit_text(
+        _get(result, "server", "env", "git_commit"), _get(result, "server", "env", "git_dirty")
+    )
+    return f"{_version(result)} at commit {commit}"
+
+
+def _md_produced(results: list[dict]) -> list[str]:
+    rows = [
+        "| File | Started (UTC) | Hardware | Server software | Benchmark client commit |",
+        "|---|---|---|---|---|",
+    ]
+    for result in results:
+        client = _commit_text(
+            _get(result, "client_env", "git_commit"), _get(result, "client_env", "git_dirty")
+        )
+        rows.append(
+            _row(
+                [
+                    _file_link(result),
+                    _cell(_num(result.get("started_at"))),
+                    _cell(result["hardware"]),
+                    _cell(_server_software(result)),
+                    _cell(client),
+                ]
+            )
+        )
+    return [
+        (
+            f"`{RESULTS_COMMAND}` writes this file and the plot from the JSON files in bench/results "
+            "and from nothing else; run again on the same files it writes the same bytes. "
+            "`make results-check` fails when either file no longer matches them."
+        ),
+        "\n".join(rows),
+        (
+            "The result files do not record how the run was launched or named; the commit, date and "
+            "hardware above are what they carry."
+        ),
+    ]
+
+
+def _md_not_compared(results: list[dict]) -> list[str]:
+    paired = {id(r) for ours, theirs, _ in _comparable_pairs(results) for r in (ours, theirs)}
+    lines: list[str] = []
+    for result in results:
+        if id(result) in paired:
+            continue
+        is_ours = result["engine"] == "nanoserve"
+        others = [r for r in results if r["engine"] == ("vllm" if is_ours else "nanoserve")]
+        reasons: list[str] = []
+        for other in others:
+            reason = headline_ratio(*((result, other) if is_ours else (other, result)))[1]
+            if reason not in reasons:
+                reasons.append(reason)
+        if not reasons:
+            reasons = [f"there is no {'vLLM' if is_ours else 'nanoserve'} result to compare with"]
+        name = _text(result.get(FILE_KEY, "?"))
+        lines.append(
+            f"- {_label(result)}, {workload_title(result['workload'])} ({name}): "
+            f"{_text('; '.join(reasons))}"
+        )
+    if not lines:
+        return ["Every result in this file is part of a comparison."]
+    return [
+        (
+            "A comparison needs two results that agree on the machine and on every setting listed "
+            "under Engines and settings. A result on another machine is shown in the sweeps and the "
+            "plot but is not part of any comparison. In the lines below, ours is nanoserve and "
+            "theirs is vLLM."
+        ),
+        "\n".join(lines),
+    ]
+
+
+def render_results_md(results: list[dict]) -> str:
+    """The whole of ``docs/RESULTS.md`` for the loaded files, in the order given.
+
+    Everything in it is read from the files: the numbers, versions, settings and dates. The only
+    arithmetic is the ratio of two stored throughputs and the product of a block count and a
+    block size, and both are labelled. A partial result raises ``ResultsError``. The output is
+    deterministic and ends with one newline.
+    """
+    refuse_partial(results)
+    blocks = [
+        "# Results",
+        (
+            f"This file is generated by `{RESULTS_COMMAND}` from the JSON files in "
+            f"[bench/results](../{RESULTS_DIR}); do not edit it."
+        ),
+    ]
+    if not results:
+        blocks.append("No result files are in bench/results.")
+        return "\n\n".join(blocks) + "\n"
+    sections: list[tuple[str, list[str]]] = [
+        ("Headline", _md_headline(results)),
+        ("SLO", _md_slo(results)),
+        ("Engines and settings", _md_settings(results)),
+        ("Sweeps", _md_sweeps(results)),
+        ("Failures", _md_failures(results)),
+        (
+            "Plot",
+            [
+                f"![Output throughput against p95 TTFT, one panel per workload]({PLOT_PATH})",
+                (
+                    "Each curve is one engine on one machine, with a marker for each swept request "
+                    "rate. Both axes are logarithmic. The dashed vertical line is the SLO on p95 "
+                    "TTFT, and a cross marks a point with failed requests."
+                ),
+            ],
+        ),
+        ("How this was produced", _md_produced(results)),
+        ("Not compared", _md_not_compared(results)),
+    ]
+    for heading, body in sections:
+        blocks.append(f"## {heading}")
+        blocks.extend(body)
     return "\n\n".join(blocks) + "\n"
