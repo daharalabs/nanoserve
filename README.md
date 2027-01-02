@@ -25,9 +25,12 @@ an OpenAI-compatible streaming server, a benchmark harness, a Triton paged-decod
 a runner that executes the CUDA tests on a free Kaggle T4, a container image, and a Modal runner
 that benchmarks nanoserve and vLLM 0.36.0 on one A100-40GB. The first A100 baseline is measured
 (Qwen3-0.6B, bfloat16, nanoserve on its Triton backend). On the ShareGPT workload, the headline,
-nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms). On the
-fixed-length workload (213 prompt tokens, 219 output tokens) it reached 6.7%. The settings, every
-sweep and the plot are in [docs/RESULTS.md](docs/RESULTS.md). The sections below describe the goal
+nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit (both at or
+below 2000 ms). On the fixed-length workload (213 prompt tokens, 219 output tokens) it reached
+6.7%. Both percentages are upper bounds for this sweep: vLLM's p95 TTFT stayed under the limit at
+every rate swept, so its figure is the highest rate swept (inf req/s, a burst of 100 requests that
+took 3.26 s and 1.61 s), not its throughput at the limit. The settings, every sweep and the plot
+are in [docs/RESULTS.md](docs/RESULTS.md). The sections below describe the goal
 and the plan, and they fill in as the sessions land.
 
 ## Why this exists
@@ -133,23 +136,31 @@ flowchart LR
 Each row comes from a committed run of the harness on its stated hardware: the Apple M6 row of
 session S09, and the four A100-40GB files of session S11 (nanoserve and vLLM 0.36.0, Qwen3-0.6B,
 the ShareGPT workload and a fixed-length workload, 100 requests per point). The headline
-comparison is throughput at equal p95 TTFT against vLLM on the same GPU and model. The Mac row is
+comparison is throughput under the same p95 TTFT limit against vLLM on the same GPU and model. The Mac row is
 on other hardware and is part of no comparison. The sentences and the table below are generated
 from `bench/results/*.json`; [docs/RESULTS.md](docs/RESULTS.md) adds the settings of both engines,
 every sweep and the failures.
 
-![A terminal runs bench.report on the committed A100 result files and prints the Headline section of docs/RESULTS.md: on the ShareGPT workload nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT, and on the fixed-length workload 6.7%, with a table of the at-SLO and peak output throughput of each engine](docs/media/results.gif)
+![A terminal runs bench.report on the committed A100 result files and prints the Headline section of docs/RESULTS.md: on the ShareGPT workload nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit, and on the fixed-length workload 6.7%, each with a note that the ratio is an upper bound for this sweep, and a table of the at-SLO and peak output throughput of each engine](docs/media/results.gif)
 
 ![Output throughput against p95 TTFT on logarithmic axes, one panel for the ShareGPT workload and one for the fixed-length workload. Each curve is one engine on one machine, with a marker for each swept request rate: nanoserve and vLLM 0.36.0 on the A100-40GB, and on the ShareGPT panel nanoserve on the Apple M6. A dashed vertical line marks the 2000 ms SLO and a cross marks a point with failed requests](docs/figures/results.svg)
 
 The vLLM figures in the table are at the highest rate swept (inf req/s, all requests at once),
-because its p95 TTFT stayed within the SLO at every rate. The nanoserve figures are at 16 req/s on
-both workloads, the highest rate whose p95 TTFT was within the SLO; at inf req/s it was not.
+because its p95 TTFT stayed within the SLO at every rate. That point is a burst of 100 requests
+that took 3.26 s on the ShareGPT workload and 1.61 s on the fixed-length one, with a p95 TTFT of
+382.8 ms and 294.2 ms, so the sweep never reached the limit for vLLM. Its throughput at the limit
+was not measured, and the percentages above are upper bounds for this sweep. The nanoserve figures
+are at 16 req/s on both workloads, the highest rate whose p95 TTFT was within the SLO; at inf req/s
+it was not.
 
 <!-- BEGIN:results -->
-On the ShareGPT workload (the headline), nanoserve reached 9.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+On the ShareGPT workload (the headline), nanoserve reached 9.0% of vLLM's output throughput under the same p95 TTFT limit (both at or below 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
 
-On the fixed-length workload (213 prompt tokens, 219 output tokens), nanoserve reached 6.7% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+vLLM's best point within the 2000 ms limit is the highest rate swept, inf req/s (p95 TTFT 382.8 ms, 100 requests in 3.26 s), so the sweep never reached the limit. The throughput vLLM sustains at the limit was not measured, and the ratio is an upper bound for this sweep.
+
+On the fixed-length workload (213 prompt tokens, 219 output tokens), nanoserve reached 6.7% of vLLM's output throughput under the same p95 TTFT limit (both at or below 2000 ms) on NVIDIA A100-SXM4-40GB / Qwen/Qwen3-0.6B.
+
+vLLM's best point within the 2000 ms limit is the highest rate swept, inf req/s (p95 TTFT 294.2 ms, 100 requests in 1.61 s), so the sweep never reached the limit. The throughput vLLM sustains at the limit was not measured, and the ratio is an upper bound for this sweep.
 
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
 |---|---|---|---|---|---|---|---|---|---|
@@ -298,7 +309,7 @@ FACTS.md defines it), and reports the point's preemptions and discarded tokens (
 away by a preemption and rebuilt on re-admission). A point with any failed request is listed with
 its failures and is excluded from the headline.
 
-**Headline.** The headline is throughput at equal p95 TTFT: the highest output throughput among
+**Headline.** The headline is throughput under the same p95 TTFT limit: the highest output throughput among
 the points with no failed request and a p95 TTFT of at most 2000 ms, with the peak throughput
 beside it. The 2000 ms is a default (`--slo-ttft-ms`), not a measured value. We apply the
 200 ms default of `--slo-tpot-ms` to each request's TPOT instead of to each inter-chunk gap
@@ -488,13 +499,15 @@ Each section says which of its commands were run and which were not.
 ```bash
 git clone https://github.com/sourav-dhar/nanoserve.git
 cd nanoserve
-uv sync --extra dev
+uv sync --extra dev --extra bench
 make test        # CPU tests
 make test-mps    # tests that need the Apple GPU (MPS)
 ```
 
-[uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test-mps`
-selects tests marked `mps`, the tests that need the Apple GPU.
+[uv](https://docs.astral.sh/uv/) installs Python 3.12 and the locked dependencies. `make test`
+runs with the `bench` extra (matplotlib), which the plot tests need; a plain `uv run pytest`
+without it fails those tests. `make test-mps` selects tests marked `mps`, the tests that need the
+Apple GPU.
 
 </details>
 
@@ -650,23 +663,25 @@ to start a paid step that would take the total past a cap of $5. The full runboo
 at the top of `bench/modal_app.py`.
 
 Select the profile with `MODAL_PROFILE`. The runner refuses any profile except the one named in
-`EXPECTED_PROFILE` of `bench/modal_app.py`, unless `NANOSERVE_MODAL_PROFILE_OK` (or `--profile-ok`)
-names the active profile. It also refuses to import when `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET`
+`EXPECTED_PROFILE` of `bench/modal_app.py`, unless the active profile is named twice: in the
+environment variable `NANOSERVE_MODAL_PROFILE_OK` (checked when the file is imported) and in the
+`--profile-ok` flag of the entrypoint (checked before the run starts). The two checks read different
+places, so a profile other than the default needs both. It also refuses to import when `MODAL_TOKEN_ID` or `MODAL_TOKEN_SECRET`
 is set. Run every command from the repository root, and give it a commit that is pushed to
 `origin`, because Modal clones that commit at run time:
 
 ```bash
-export MODAL_PROFILE=<your profile> NANOSERVE_MODAL_PROFILE_OK=<your profile>
+export MODAL_PROFILE=<active-profile> NANOSERVE_MODAL_PROFILE_OK=<active-profile>
 modal profile current            # read-only
 COMMIT=$(git rev-parse HEAD)
 
 # 1. The model snapshot and the pinned ShareGPT file, on CPU. The first run builds the image.
-modal run bench/modal_app.py::fetch --commit $COMMIT --approved-usd <USD>
+modal run bench/modal_app.py::fetch --commit $COMMIT --approved-usd <USD> --profile-ok <active-profile>
 # 2. The preflight on the A100: GPU and driver, both torch builds, the CUDA tests.
-modal run bench/modal_app.py::preflight --commit $COMMIT --approved-usd <USD>
+modal run bench/modal_app.py::preflight --commit $COMMIT --approved-usd <USD> --profile-ok <active-profile>
 # 3. A dry run, then the reported run: both engines on the same A100.
-modal run bench/modal_app.py::main --commit $COMMIT --plan dry --approved-usd <USD>
-modal run bench/modal_app.py::main --commit $COMMIT --plan reported --approved-usd <USD>
+modal run bench/modal_app.py::main --commit $COMMIT --plan dry --approved-usd <USD> --profile-ok <active-profile>
+modal run bench/modal_app.py::main --commit $COMMIT --plan reported --approved-usd <USD> --profile-ok <active-profile>
 ```
 
 `--approved-usd` is required. Each entrypoint estimates its own cost from the rates in
@@ -734,7 +749,7 @@ Each unit of work follows the same path:
 1. Open or pick a GitHub issue, then branch from `main` as `feat/<issue#>-<slug>` (or `fix/`,
    `perf/`, `ci/`, `docs/`).
 2. Write the tests first, then the code, for that unit only.
-3. Run `make check` (lint, tests, and the README check) locally, plus the tests the change
+3. Run `make check` (lint, tests, the README check and the results check) locally, plus the tests the change
    touches (`make test-mps`). Units that need CUDA also run on Kaggle (T4) or Modal, and the log
    goes in the PR.
 4. Open a pull request using the template: the linked issue, what changed, how it was tested,

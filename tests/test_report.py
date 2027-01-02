@@ -421,7 +421,8 @@ def test_the_rendered_sentence_uses_the_ratio_of_the_two_headlines(tmp_path):
     out = render_results(results)
     assert out.startswith(
         "On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's output "
-        "throughput at equal p95 TTFT (both ≤ 2000 ms) on Test GPU (fixture) / fixture/tiny-model.\n"
+        "throughput under the same p95 TTFT limit (both at or below 2000 ms) on "
+        "Test GPU (fixture) / fixture/tiny-model.\n"
     )
 
 
@@ -847,3 +848,73 @@ def test_the_summary_of_a_sweep_names_its_workload(tmp_path):
         "<summary>nanoserve, Test GPU (fixture), fixture/tiny-model, Fixed length: sweep</summary>",
         "<summary>nanoserve, Test GPU (fixture), fixture/tiny-model, ShareGPT: sweep</summary>",
     ]
+
+
+# --- fix round 1: the limit is the same, the measured p95 TTFT is not; a swept-out best point ---------
+
+
+def _best_is_the_last_point(data: dict, ttft_p95: float, duration_s: float | None) -> dict:
+    """Make the last (``inf``) point meet the SLO, so the at-SLO point is the highest rate."""
+    point = data["points"][-1]
+    point["ttft_ms_p95"] = ttft_p95
+    if duration_s is None:
+        point.pop("duration_s", None)
+    else:
+        point["duration_s"] = duration_s
+    _rederive_headline(data)
+    assert data["headline"]["throughput_at_slo"]["next_rate"] is None
+    return data
+
+
+def _paragraphs(tmp_path, ours: dict, theirs: dict) -> list[str]:
+    _write(tmp_path, "nanoserve_fixture.json", ours)
+    _write(tmp_path, "vllm_fixture.json", theirs)
+    return render_results(load_results(tmp_path)).split("\n\n")
+
+
+def test_the_sentence_does_not_claim_equal_measured_ttft(tmp_path):
+    out = render_results(_both(tmp_path))
+    assert "at equal p95 TTFT" not in out
+    assert "under the same p95 TTFT limit (both at or below 2000 ms)" in out
+
+
+def test_when_both_engines_have_a_next_rate_there_is_no_bound_sentence(tmp_path):
+    paragraphs = _paragraphs(tmp_path, _ours(), _theirs())
+    assert "bound" not in "\n".join(paragraphs[:2])
+    assert paragraphs[1].startswith("| Engine |")  # the table follows the one sentence
+
+
+def test_a_vllm_best_point_at_the_highest_rate_makes_the_ratio_an_upper_bound(tmp_path):
+    theirs = _best_is_the_last_point(_theirs(), 1500.0, 2.5)
+    paragraphs = _paragraphs(tmp_path, _ours(), theirs)
+    note = paragraphs[1]
+    assert note == (
+        "vLLM's best point within the 2000 ms limit is the highest rate swept, inf req/s "
+        "(p95 TTFT 1500.0 ms, 16 requests in 2.5 s), so the sweep never reached the limit. "
+        "The throughput vLLM sustains at the limit was not measured, and the ratio is an upper "
+        "bound for this sweep."
+    )
+    assert paragraphs[0].startswith("On the ShareGPT workload (the headline)")
+
+
+def test_a_nanoserve_best_point_at_the_highest_rate_makes_the_ratio_a_lower_bound(tmp_path):
+    ours = _best_is_the_last_point(_ours(), 1900.0, 3.0)
+    note = _paragraphs(tmp_path, ours, _theirs())[1]
+    assert note.startswith("nanoserve's best point within the 2000 ms limit is the highest rate")
+    assert "(p95 TTFT 1900.0 ms, 16 requests in 3 s)" in note
+    assert note.endswith("and the ratio is a lower bound for this sweep.")
+
+
+def test_when_both_best_points_are_the_highest_rate_the_ratio_is_no_bound(tmp_path):
+    ours = _best_is_the_last_point(_ours(), 1900.0, 3.0)
+    theirs = _best_is_the_last_point(_theirs(), 1500.0, 2.5)
+    note = _paragraphs(tmp_path, ours, theirs)[1]
+    assert "nanoserve's best point" in note and "vLLM's best point" in note
+    assert "not a bound in either direction" in note
+
+
+def test_the_bound_sentence_leaves_out_a_duration_the_file_does_not_carry(tmp_path):
+    theirs = _best_is_the_last_point(_theirs(), 1500.0, None)
+    note = _paragraphs(tmp_path, _ours(), theirs)[1]
+    assert "(p95 TTFT 1500.0 ms, 16 requests)" in note
+    assert " in " not in note.split("(p95")[1].split(")")[0]

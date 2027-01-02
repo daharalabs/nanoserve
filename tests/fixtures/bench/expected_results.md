@@ -1,4 +1,4 @@
-On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's output throughput at equal p95 TTFT (both ≤ 2000 ms) on Test GPU (fixture) / fixture/tiny-model.
+On the ShareGPT workload (the headline), nanoserve reached 80.0% of vLLM's output throughput under the same p95 TTFT limit (both at or below 2000 ms) on Test GPU (fixture) / fixture/tiny-model.
 
 | Engine | Hardware | Model | Workload | Throughput at p95 TTFT ≤ SLO (tok/s) | at rate (req/s) | p95 TTFT (ms) | Peak (tok/s) | KV blocks | Source |
 |---|---|---|---|---|---|---|---|---|---|

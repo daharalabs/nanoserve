@@ -27,6 +27,14 @@ RESULTS_MD = Path("docs") / "RESULTS.md"
 PLOT_SVG = Path("docs") / "figures" / "results.svg"
 
 
+SVG_ONLY_NOTE = (
+    "make_results: only the SVG differs. Its bytes depend on the matplotlib build and the platform "
+    "(macOS or Linux, the numpy, freetype and kiwisolver builds), not only on the results. "
+    "`make results` on the same platform as the committed file reproduces it; on another platform "
+    "the numbers in the plot can be the same and the last digits of a coordinate can differ."
+)
+
+
 def build(root: Path, scratch: Path) -> dict[Path, bytes]:
     """The bytes both files should hold: relative path to content. The SVG goes via ``scratch``."""
     from bench.plot import render_plot
@@ -69,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"make_results: stale or missing: {', '.join(stale)}; run `make results`",
                 file=sys.stderr,
             )
+            if stale == [PLOT_SVG.as_posix()]:
+                print(SVG_ONLY_NOTE, file=sys.stderr)
             return 1
         return 0
     for path, content in wanted.items():

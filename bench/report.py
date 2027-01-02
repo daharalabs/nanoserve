@@ -628,17 +628,77 @@ def _sentence(ours: dict, ratio: float) -> str:
     limit = _setting(ours["slo"]["ttft_ms"])
     phrase = _workload_phrase(ours["workload"])
     return _text(
-        f"On {phrase}, nanoserve reached {ratio * 100:.1f}% of vLLM's output throughput at equal "
-        f"p95 TTFT (both ≤ {limit} ms) on {ours['hardware']} / {ours['model_label']}."
+        f"On {phrase}, nanoserve reached {ratio * 100:.1f}% of vLLM's output throughput under "
+        f"the same p95 TTFT limit (both at or below {limit} ms) on "
+        f"{ours['hardware']} / {ours['model_label']}."
     )
 
 
+def _swept_out_clause(result: dict) -> str | None:
+    """Where a result's best point within the limit is the highest rate swept, else None.
+
+    The clause names the rate, the p95 TTFT and, when the point carries them, the request count
+    and ``duration_s``, all read from the file. Such a point never had a higher rate to fail the
+    limit, so the throughput the engine sustains at the limit itself was not measured.
+    """
+    at_slo = _get(result, "headline", "throughput_at_slo")
+    if not isinstance(at_slo, dict) or at_slo.get("next_rate") is not None:
+        return None
+    rate = at_slo.get("request_rate")
+    point = next((p for p in result["points"] if p.get("request_rate") == rate), {})
+    facts = f"p95 TTFT {_num(at_slo.get('ttft_ms_p95'))} ms"
+    count, duration = point.get("num_requests"), point.get("duration_s")
+    if count is not None and duration is not None:
+        facts += f", {_num(count)} requests in {_setting(duration)} s"
+    elif count is not None:
+        facts += f", {_num(count)} requests"
+    limit = _setting(result["slo"]["ttft_ms"])
+    return (
+        f"{_engine_name(result['engine'])}'s best point within the {limit} ms limit is the "
+        f"highest rate swept, {_setting(rate)} req/s ({facts})"
+    )
+
+
+def _bound_note(ours: dict, theirs: dict) -> str | None:
+    """Says when the ratio is a bound: a best point at the highest rate swept has no higher rate
+    above it, so its engine's throughput at the limit is at least what was measured."""
+    ours_clause, theirs_clause = _swept_out_clause(ours), _swept_out_clause(theirs)
+    if ours_clause is None and theirs_clause is None:
+        return None
+    if ours_clause is not None and theirs_clause is not None:
+        return _text(
+            f"{ours_clause}, and {theirs_clause}. The sweep never reached the limit for either "
+            "engine, so the throughput either sustains at the limit was not measured and the "
+            "ratio is not a bound in either direction for this sweep."
+        )
+    if theirs_clause is not None:
+        return _text(
+            f"{theirs_clause}, so the sweep never reached the limit. The throughput vLLM "
+            "sustains at the limit was not measured, and the ratio is an upper bound for this "
+            "sweep."
+        )
+    return _text(
+        f"{ours_clause}, so the sweep never reached the limit. The throughput nanoserve "
+        "sustains at the limit was not measured, and the ratio is a lower bound for this sweep."
+    )
+
+
+def _pair_blocks(ours: dict, theirs: dict, ratio: float) -> list[str]:
+    note = _bound_note(ours, theirs)
+    return [_sentence(ours, ratio)] + ([note] if note else [])
+
+
 def _sentences(results: list[dict]) -> list[str]:
-    """One sentence per comparable nanoserve and vLLM pair; each names its workload.
+    """The paragraphs of the headline: a sentence per comparable nanoserve and vLLM pair, each
+    naming its workload, each followed by a note when the ratio is a bound.
 
     The ShareGPT sentence is the headline and comes first; the other workloads follow.
     """
-    return [_sentence(ours, ratio) for ours, _, ratio in _comparable_pairs(results)]
+    return [
+        block
+        for ours, theirs, ratio in _comparable_pairs(results)
+        for block in _pair_blocks(ours, theirs, ratio)
+    ]
 
 
 def render_results(results: list[dict]) -> str:
@@ -732,12 +792,13 @@ def _md_headline(results: list[dict]) -> list[str]:
             "No nanoserve result and vLLM result are comparable, so no ratio is given; "
             "the Not compared section says why."
         )
-    blocks.extend(_sentence(ours, ratio) for ours, _, ratio in pairs)
+    for ours, theirs, ratio in pairs:
+        blocks.extend(_pair_blocks(ours, theirs, ratio))
     if pairs:
         rows = [
             (
                 "| Workload | Hardware | nanoserve at SLO (tok/s) | vLLM at SLO (tok/s) "
-                "| nanoserve ÷ vLLM | nanoserve peak (tok/s) | vLLM peak (tok/s) |"
+                "| nanoserve / vLLM | nanoserve peak (tok/s) | vLLM peak (tok/s) |"
             ),
             "|---|---|---|---|---|---|---|",
         ]
@@ -762,8 +823,10 @@ def _md_headline(results: list[dict]) -> list[str]:
             "The headline is the highest output throughput among the sweep points of the ShareGPT "
             "workload that had no failed request and a p95 TTFT at or below the SLO, with the "
             "peak output throughput of any point beside it. The fixed-length workload is "
-            "reported beside it, not in place of it. The percentage is arithmetic on the two "
-            "measured at-SLO columns, not a separate measurement."
+            "reported beside it, not in place of it. Both engines are held to the same p95 TTFT "
+            "limit; the p95 TTFT each one measured at its at-SLO point is in the sweeps below "
+            "and can be well under the limit. The percentage is arithmetic on the two measured "
+            "at-SLO columns, not a separate measurement."
         )
     return blocks
 
@@ -804,7 +867,7 @@ def _kv_capacity(result: dict) -> str:
     size = engine.get("block_size")
     text = f"{_setting(blocks)} blocks"
     if isinstance(blocks, int) and isinstance(size, int):
-        text += f" of {size} tokens = {blocks * size} tokens"
+        text += f" of {size} tokens = {blocks * size} tokens (blocks x {size}, derived)"
     return f"{text}; kv_budget_bytes {_setting(budget)}"
 
 
@@ -829,6 +892,28 @@ def _strip_port(argv: list) -> str:
         else:
             kept.append(str(item))
     return " ".join(kept)
+
+
+def _defaults_note(results: list[dict]) -> str:
+    """Only two settings are matched; the rest are each engine's default (or the logged override)."""
+    overrides: dict[str, list[str]] = {}
+    for result in results:
+        env = result.get("server_env_overrides")
+        if result["engine"] == "nanoserve" and isinstance(env, dict) and env:
+            text = ", ".join(f"{_text(key)}={_text(value)}" for key, value in sorted(env.items()))
+            overrides.setdefault(text, []).append(_text(result.get(FILE_KEY, "?")))
+    text = (
+        "Only max_model_len and gpu_memory_utilization are matched. Every other engine setting, "
+        "including the scheduler limits on running sequences and batched tokens, is that "
+        "engine's own default: vLLM is started with the command line above"
+    )
+    if not overrides:
+        return text + "."
+    for index, (listed, files) in enumerate(overrides.items()):
+        scope = "" if len(overrides) == 1 else f" ({', '.join(files)})"
+        text += ", and " if index == 0 else "; and "
+        text += f"nanoserve{scope} with the environment overrides {listed}"
+    return text + "."
 
 
 def _md_settings(results: list[dict]) -> list[str]:
@@ -895,8 +980,10 @@ def _md_settings(results: list[dict]) -> list[str]:
         ),
         (
             "A ratio is given only for a pair that agrees on hardware, workload, SLO, request, "
-            "rates, seed, warmup, model label, client settings, dtype, attention backend, "
-            "max_model_len and gpu_memory_utilization (`bench.report.headline_ratio`)."
+            "rates, seed, warmup, model label, client settings and dtype. The attention backend, "
+            "max_model_len and gpu_memory_utilization must also agree, but each is compared only "
+            "when both results carry it "
+            "(`bench.report.headline_ratio`)."
         ),
     ]
     commands: dict[str, list[str]] = {}
@@ -909,6 +996,7 @@ def _md_settings(results: list[dict]) -> list[str]:
     for command, files in commands.items():
         scope = "" if len(commands) == 1 else f" of {', '.join(files)}"
         blocks.append(f"The vLLM server command line{scope}, without its port: `{command}`.")
+    blocks.append(_defaults_note(results))
     return blocks
 
 

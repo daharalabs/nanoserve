@@ -16,7 +16,7 @@ Set Shell "bash"
 Set FontFamily "Menlo"
 Set FontSize 13
 Set Width 1200
-Set Height 440
+Set Height 540
 Set Padding 20
 Set Theme "Catppuccin Mocha"
 Set Framerate 25

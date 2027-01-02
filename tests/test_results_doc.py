@@ -300,3 +300,67 @@ def test_a_partial_result_file_stops_the_run_with_exit_2(tmp_path):
 def test_no_result_files_is_exit_2(tmp_path):
     (tmp_path / "bench" / "results").mkdir(parents=True)
     assert _run(tmp_path).returncode == 2
+
+
+# --- fix round 1 -----------------------------------------------------------------------------------
+
+
+def test_the_headline_names_the_shared_limit_and_bounds_the_ratio_from_the_json():
+    headline = _section(_real_md(), "Headline")
+    assert "at equal p95 TTFT" not in headline
+    by_file = {r["_file"]: r for r in load_results(REAL)}
+    for name, workload in (("sharegpt", "ShareGPT"), ("fixed-len", "fixed-length")):
+        theirs = by_file[f"vllm__nvidia-a100-sxm4-40gb__qwen-qwen3-0-6b__{name}.json"]
+        rate = theirs["headline"]["throughput_at_slo"]["request_rate"]
+        point = next(p for p in theirs["points"] if p["request_rate"] == rate)
+        assert f"{rate} req/s (p95 TTFT {point['ttft_ms_p95']:.1f} ms" in headline
+        assert f"{point['num_requests']} requests in {point['duration_s']} s)" in headline
+    assert headline.count("is an upper bound for this sweep") == 2
+    assert "lower bound" not in headline
+
+
+def test_the_headline_table_header_uses_a_slash_not_a_divide_sign():
+    headline = _section(_real_md(), "Headline")
+    assert "| nanoserve / vLLM |" in headline
+    assert "÷" not in _real_md()
+
+
+def test_the_ratio_condition_says_a_missing_setting_is_not_compared():
+    settings = _section(_real_md(), "Engines and settings")
+    assert "each is compared only when both results carry it" in settings
+    assert "A ratio is given only for a pair that agrees on hardware" in settings
+
+
+def test_a_derived_token_count_is_marked_derived():
+    settings = _section(_real_md(), "Engines and settings")
+    assert "= 315824 tokens (blocks x 16, derived)" in settings
+    assert "312832 tokens;" in settings  # vLLM's own logged count carries no mark
+
+
+def test_only_two_settings_are_matched_and_the_rest_are_defaults():
+    settings = _section(_real_md(), "Engines and settings")
+    assert "Only max_model_len and gpu_memory_utilization are matched." in settings
+    assert "scheduler limits" in settings
+    assert (
+        "NANOSERVE_ATTENTION_BACKEND=triton, NANOSERVE_DEVICE=cuda, "
+        "NANOSERVE_GPU_MEMORY_UTILIZATION=0.9"
+    ) in settings
+
+
+def test_a_stale_svg_alone_explains_that_svg_bytes_depend_on_the_platform(tmp_path):
+    root = _root(tmp_path)
+    _run(root)
+    path = root / "docs" / "figures" / "results.svg"
+    path.write_bytes(path.read_bytes() + b"<!-- edited -->\n")
+    done = _run(root, "--check")
+    assert done.returncode == 1
+    assert "matplotlib build and the platform" in done.stderr
+    assert "make results" in done.stderr
+
+
+def test_a_stale_results_md_does_not_get_the_svg_explanation(tmp_path):
+    root = _root(tmp_path)
+    _run(root)
+    path = root / "docs" / "RESULTS.md"
+    path.write_text(path.read_text(encoding="utf-8") + "x\n", encoding="utf-8")
+    assert "platform" not in _run(root, "--check").stderr
