@@ -18,6 +18,8 @@ import json
 import math
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -1934,3 +1936,155 @@ def test_the_runbook_tells_how_to_read_a_rerun_and_what_not_to_do():
     assert "modal container list" in doc and "nothing" in doc
     assert "--detach" in doc
     assert "MODAL_TOKEN" in doc
+
+
+# =====================================================================================================
+# Fix round 2: the image chain must be valid Dockerfile and shell text (the first `fetch` failed the
+# build with "could not parse Dockerfile ... expected EOI, comment, from, arg, label, run ...")
+# =====================================================================================================
+
+DOCKERFILE_INSTRUCTION = re.compile(
+    r"^(FROM|ARG|LABEL|RUN|ENTRYPOINT|CMD|COPY|ENV|ADD|WORKDIR|USER|EXPOSE|VOLUME|SHELL|HEALTHCHECK"
+    r"|ONBUILD|STOPSIGNAL|MAINTAINER)\b|^#"
+)
+
+
+def image_layers(image) -> list[list[str]]:
+    """The Dockerfile lines of each layer, the way the client 1.6.4 writes them: ``FROM base`` and one
+    ``RUN <command>`` per ``run_commands`` command (modal/_image.py ``run_commands``), one ``ENV k=v``
+    per variable, ``COPY`` for a file copied into a layer. The packages of ``apt_install`` and
+    ``pip_install`` are rendered by Modal itself (checked by name below); ``debian_slim`` and the
+    local source mount add no line of ours."""
+    layers: list[list[str]] = []
+    for name, args, kwargs in image.ops:
+        if name == "run_commands":
+            layers.append(["FROM base", *[f"RUN {cmd}" for cmd in args]])
+        elif name == "env":
+            layers.append(["FROM base", *[f"ENV {k}={v}" for k, v in args[0].items()]])
+        elif name == "add_local_file" and kwargs.get("copy"):
+            layers.append(["FROM base", "COPY . /"])
+    return layers
+
+
+def dockerfile_problems(text: str) -> list[str]:
+    """Lines that are neither an instruction, a comment, a blank line nor the continuation of a
+    line that ends in a backslash."""
+    problems, continued = [], False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if continued or not line.strip():
+            continued = line.rstrip().endswith("\\")
+            continue
+        if not DOCKERFILE_INSTRUCTION.match(line):
+            problems.append(f"line {number}: {line[:60]!r}")
+        continued = line.rstrip().endswith("\\")
+    return problems
+
+
+def test_the_rendered_layer_that_failed_the_first_build_had_a_lone_quote_on_line_11():
+    """The reproduction of the failure, on the text the client rendered for commit 1598870."""
+    broken = """FROM base
+RUN uv venv --python 3.12 /opt/nanoserve-venv
+RUN cd /opt/build && uv export --frozen
+RUN test -s /opt/build/requirements.txt
+RUN uv pip install --python /opt/nanoserve-venv/bin/python -r /opt/build/requirements.txt
+RUN uv pip install --python /opt/nanoserve-venv/bin/python torch==2.15.0
+RUN /opt/nanoserve-venv/bin/python -c 'import torch
+assert torch.version.cuda is not None, "torch is not a CUDA build"
+assert "sm_80" in torch.cuda.get_arch_list(), torch.cuda.get_arch_list()
+assert torch.__version__ == "2.15.0+cu132", torch.__version__
+'"""
+    problems = dockerfile_problems(broken)
+    assert problems and problems[-1].startswith('line 11: "\'"')  # the parser's "11:1 '"
+
+
+def test_no_run_command_and_no_env_value_holds_a_newline(ma):
+    for name, args, kwargs in ma.image.ops:
+        if name == "run_commands":
+            for command in args:
+                assert "\n" not in command and "\r" not in command, command[:80]
+        if name == "env":
+            assert all("\n" not in f"{k}{v}" for k, v in args[0].items())
+    for command in ma.image_commands():
+        assert command == command.strip() and command
+
+
+def test_every_line_of_the_rendered_dockerfile_is_an_instruction_or_a_continuation(ma):
+    layers = image_layers(ma.image)
+    assert len(layers) >= 3
+    for lines in layers:
+        assert lines[0] == "FROM base"
+        assert dockerfile_problems("\n".join(lines)) == []
+    run_lines = [line for lines in layers for line in lines if line.startswith("RUN ")]
+    assert len(run_lines) == len(ma.image_commands())  # one RUN per command, none split
+
+
+def test_every_run_command_is_valid_shell_syntax_checked_not_run(ma):
+    for command in ma.image_commands():
+        done = subprocess.run(
+            ["bash", "-n", "-c", command], capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0, (command[:100], done.stderr)
+
+
+def test_the_python_checks_of_the_build_are_valid_single_line_python(ma):
+    import ast
+
+    for check in (ma.NANOSERVE_BUILD_CHECK, ma.VLLM_BUILD_CHECK):
+        assert "\n" not in check
+        ast.parse(check)  # the statements, separated by ';'
+    command = next(c for c in ma.image_commands() if "torch.version.cuda" in c)
+    assert shlex.split(command)[1:3] == ["-c", ma.NANOSERVE_BUILD_CHECK]  # one quoted argument
+
+
+def test_the_package_names_of_the_apt_and_pip_steps_are_plain_specs(ma):
+    for name, args, _ in ma.image.ops:
+        if name == "apt_install":
+            assert all(re.fullmatch(r"[a-z0-9][a-z0-9.+-]*", pkg) for pkg in args)
+        if name == "pip_install":
+            assert all(re.fullmatch(r"[A-Za-z0-9._-]+==[0-9][0-9.]*", pkg) for pkg in args)
+
+
+def test_the_uv_export_step_runs_offline_on_the_real_lock_and_leaves_no_torch_pin(ma, tmp_path):
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not on PATH")
+    (tmp_path / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
+    (tmp_path / "uv.lock").write_bytes((ROOT / "uv.lock").read_bytes())
+    export = next(c for c in ma.image_commands() if "uv export" in c)
+    command = export.replace(ma.BUILD_DIR, str(tmp_path)).replace(
+        "uv export", "uv export --offline"
+    )
+    done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "requirements.txt").read_text().splitlines()
+    assert any(line.startswith("fastapi==") for line in lines)
+    assert any(line.startswith("triton==") for line in lines)  # the triton extra
+    assert not any(line.startswith("torch==") for line in lines)  # torch comes from the cu132 index
+    assert not any(line.startswith("-") for line in lines)  # no index option the install would obey
+
+
+MODAL_TOOL_PYTHON = Path.home() / ".local" / "share" / "uv" / "tools" / "modal" / "bin" / "python"
+
+
+@pytest.mark.skipif(not MODAL_TOOL_PYTHON.exists(), reason="the Modal client tool is not installed")
+@pytest.mark.parametrize("builder_version", ["2025.06", "2026.10"])
+def test_the_real_clients_rendering_of_the_image_is_valid_dockerfile_text(
+    tmp_path, builder_version
+):
+    """Runs scripts/render_modal_image.py with the installed client in a subprocess: no Modal API
+    call, and no credentials (a nonexistent config file, the expected profile by name)."""
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(tmp_path),
+        "MODAL_CONFIG_PATH": str(tmp_path / "none.toml"),
+        "MODAL_PROFILE": "localforindia-10",
+        "NANOSERVE_MODAL_TESTING": "1",
+        "NANOSERVE_MODAL_LEDGER": str(tmp_path / "ledger.json"),
+    }
+    done = subprocess.run(
+        [str(MODAL_TOOL_PYTHON), str(ROOT / "scripts" / "render_modal_image.py"), builder_version],
+        cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-800:]
+    text = "\n".join(line for line in done.stdout.splitlines() if not line.startswith("#---"))
+    assert "RUN uv venv --python 3.12 /opt/nanoserve-venv" in text
+    assert dockerfile_problems(text) == []

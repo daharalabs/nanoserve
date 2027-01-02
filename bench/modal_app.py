@@ -134,19 +134,22 @@ TORCH_CUDA_TAG = "cu132"
 # 2.15.0 for cp312 exists only on the cu132 index (S10 facts).
 TORCH_CUDA_INDEX_URL = f"https://download.pytorch.org/whl/{TORCH_CUDA_TAG}"
 
-# The checks of the image build. No GPU on the builder, so nothing here initializes CUDA: the arch
-# list is what the wheel was compiled for; the vLLM venv is checked through package metadata
-# (importing vllm on a machine without a GPU may fail for reasons that say nothing about the build).
+# The checks of the image build. Each is ONE line of Python (statements joined by ``;``): the check
+# is written into a ``RUN`` line of the Dockerfile that Modal generates, where a newline ends the
+# instruction (the first ``fetch`` failed the build with "could not parse Dockerfile" because of a
+# multi-line check). No GPU on the builder, so nothing here initializes CUDA: the arch list is what
+# the wheel was compiled for; the vLLM venv is checked through package metadata (importing vllm on
+# a machine without a GPU may fail for reasons that say nothing about the build).
 NANOSERVE_BUILD_CHECK = (
-    "import torch\n"
-    'assert torch.version.cuda is not None, "torch is not a CUDA build"\n'
-    'assert "sm_80" in torch.cuda.get_arch_list(), torch.cuda.get_arch_list()\n'
-    f'assert torch.__version__ == "{pins.NANOSERVE_TORCH}+{TORCH_CUDA_TAG}", torch.__version__\n'
+    "import torch; "
+    'assert torch.version.cuda is not None, "torch is not a CUDA build"; '
+    'assert "sm_80" in torch.cuda.get_arch_list(), torch.cuda.get_arch_list(); '
+    f'assert torch.__version__ == "{pins.NANOSERVE_TORCH}+{TORCH_CUDA_TAG}", torch.__version__'
 )
 VLLM_BUILD_CHECK = (
-    "import importlib.metadata as m\n"
-    f'assert m.version("vllm") == "{pins.VLLM_VERSION}", m.version("vllm")\n'
-    f'assert m.version("torch").startswith("{pins.VLLM_TORCH}"), m.version("torch")\n'
+    "import importlib.metadata as m; "
+    f'assert m.version("vllm") == "{pins.VLLM_VERSION}", m.version("vllm"); '
+    f'assert m.version("torch").startswith("{pins.VLLM_TORCH}"), m.version("torch")'
 )
 # Run in each venv on the A100 (preflight): the same facts, with the device.
 TORCH_PROBE_SNIPPET = (
