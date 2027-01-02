@@ -15,9 +15,9 @@ import pytest
 
 TESTS = pathlib.Path(__file__).resolve().parent
 TABLES = {
-    "test_triton_paged.py": ["KERNEL_TOL", "MODEL_TOL"],
+    "test_triton_paged.py": ["KERNEL_TOL", "MODEL_TOL", "KERNEL_TOL_BF16", "MODEL_TOL_BF16"],
     "test_sampler.py": ["TEMP_TOL", "TOPK_TOL", "TOPP_TOL", "THIRDS_TOL"],
-    "test_cuda_parity.py": ["HF_FP16_TOL", "TEACHER_TOL"],
+    "test_cuda_parity.py": ["HF_FP16_TOL", "TEACHER_TOL", "HF_BF16_TOL", "TEACHER_BF16_TOL"],
 }
 
 
@@ -43,15 +43,12 @@ def table_values(path: pathlib.Path, name: str) -> ast.AST:
     raise AssertionError(f"{path.name} defines no table {name}")
 
 
-# TEMPORARY (S11 Task 5 to Task 7). The bfloat16 tables hold infinity on purpose: the first
-# bfloat16 CUDA run is the A100's (visit A, Task 7), the T4 skips these cases, and the tests only
-# record measure_* until the maximum is measured. Task 7 pins each bound by R11 in the same commit
-# that empties this dict, and moves each name into TABLES above. A table in this dict that is no
-# longer infinite fails below, so it cannot stay listed after it is pinned.
-PENDING_MEASUREMENT = {
-    "test_triton_paged.py": ["KERNEL_TOL_BF16", "MODEL_TOL_BF16"],
-    "test_cuda_parity.py": ["HF_BF16_TOL", "TEACHER_BF16_TOL"],
-}
+# EMPTY since S11 Task 7: the four bfloat16 tables were measured on the A100 (2027-01-02, Modal,
+# NVIDIA A100-SXM4-40GB, driver 620.70.10, torch 2.15.0+cu132, Triton 3.9.0) and pinned by R11, and
+# they are in TABLES above. The mechanism stays for the next measurement that has to wait for a
+# device: a table listed here must still hold infinity (it fails below once it is pinned, so it
+# cannot stay listed), and it must be empty again as soon as an A100 result is committed (T5b).
+PENDING_MEASUREMENT: dict[str, list[str]] = {}
 
 CASES = [(file, name) for file, names in TABLES.items() for name in names]
 PENDING = [(file, name) for file, names in PENDING_MEASUREMENT.items() for name in names]

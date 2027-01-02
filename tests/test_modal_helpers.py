@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import dataclasses
 import json
 import math
 import re
@@ -28,6 +29,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "bench" / "modal_helpers.py"
 
 A100_LINE = "NVIDIA A100-SXM4-40GB, 40960, 580.95.05"
+# A plan as long as the first provisional "reported" one (60 minutes, 2.82 USD): the cap tests below
+# need a run that two of do not fit in 5 USD. The real reported plan was shortened (S11 Task 6 fix
+# round) so that the four visits fit the cap together; these tests are about the cap, not the plan.
+LONG_REPORTED = dataclasses.replace(mh.sweep_plan("reported"), max_minutes=60.0)
 A100_80_LINE = "NVIDIA A100-SXM4-80GB, 81920, 580.95.05"
 KINDS = ("dry", "reported")
 WORKLOADS = ("sharegpt", "fixed_len")
@@ -413,7 +418,7 @@ def test_a_run_that_dies_keeps_its_reservation(tmp_path, failure):
 
 def test_a_second_launch_after_a_killed_run_is_refused_when_the_reservations_pass_the_cap(tmp_path):
     ledger = mh.Ledger(tmp_path / "ledger.json")
-    plan = mh.sweep_plan("reported")  # 2.82 USD each: two do not fit in 5
+    plan = LONG_REPORTED  # 2.82 USD each: two do not fit in 5
     launched = []
 
     def dies():
@@ -430,10 +435,100 @@ def test_a_second_launch_after_a_killed_run_is_refused_when_the_reservations_pas
 
 def test_a_settled_run_frees_the_rest_of_its_reservation_for_the_next(tmp_path):
     ledger = mh.Ledger(tmp_path / "ledger.json")
-    plan = mh.sweep_plan("reported")
+    plan = LONG_REPORTED
     mh.reserved_run(ledger, plan, "reported-1", lambda: fake_outcome(plan, 1.0))
     mh.reserved_run(ledger, plan, "reported-2", lambda: fake_outcome(plan, 1.0))
     assert ledger.spent() == pytest.approx(2.0)
+
+
+# --- release: a reservation whose run never reached a GPU container (S11 Task 6, T6a) ---------
+
+
+def test_release_offsets_a_reservation_and_keeps_both_entries(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.append("earlier", 1.0, 0.5)
+    ledger.reserve("visit-a", 0.94)
+    assert ledger.spent() == pytest.approx(1.44)
+    ledger.release("visit-a", "the profile was wrong; no container started")
+    assert ledger.spent() == pytest.approx(0.5)  # the reservation no longer counts
+    assert [(e.label, e.kind) for e in ledger.entries()] == [
+        ("earlier", "spent"),
+        ("visit-a", "reserved"),
+        ("visit-a", "released"),
+    ]  # entries are never deleted
+    assert ledger.remaining() == pytest.approx(4.5)
+
+
+def test_release_records_the_reason_and_the_amount_it_frees(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.94)
+    ledger.release("visit-a", "image build failed")
+    released = [e for e in ledger.entries() if e.kind == "released"]
+    assert [(e.estimated_usd, e.note) for e in released] == [(0.94, "image build failed")]
+    assert "image build failed" in (tmp_path / "ledger.json").read_text(encoding="utf-8")
+
+
+def test_a_released_reservation_frees_the_cap_for_the_next_run(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    plan = LONG_REPORTED  # 2.82 USD: two do not fit in 5
+    ledger.reserve("reported-1", plan.estimate_usd)
+    with pytest.raises(mh.CapError):
+        ledger.reserve("reported-2", plan.estimate_usd)
+    ledger.release("reported-1", "wrong GPU before any container")
+    ledger.reserve("reported-2", plan.estimate_usd)
+    assert ledger.spent() == pytest.approx(plan.estimate_usd)
+
+
+def test_release_refuses_a_label_that_was_already_settled(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("visit-a", 0.94)
+    ledger.settle("visit-a", 600.0, 0.5)  # the run billed time: it cannot be undone
+    with pytest.raises(ValueError, match="already settled"):
+        ledger.release("visit-a", "too late")
+    assert ledger.spent() == pytest.approx(0.5)
+    assert [e.kind for e in ledger.entries()] == ["reserved", "measured"]
+
+
+def test_release_refuses_an_unknown_or_already_released_label(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    with pytest.raises(ValueError, match="no reservation"):
+        ledger.release("ghost", "x")
+    ledger.reserve("a", 1.0)
+    ledger.release("a", "first")
+    with pytest.raises(ValueError, match="already released"):
+        ledger.release("a", "second")
+    assert ledger.spent() == 0.0
+
+
+def test_a_released_label_cannot_be_settled_or_reserved_again(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("a", 1.0)
+    ledger.release("a", "no container")
+    with pytest.raises(ValueError, match="already released"):
+        ledger.settle("a", 1.0, 0.5)
+    with pytest.raises(ValueError, match="already reserved"):
+        ledger.reserve("a", 1.0)
+    assert ledger.spent() == 0.0
+
+
+def test_release_needs_a_reason(tmp_path):
+    ledger = mh.Ledger(tmp_path / "ledger.json")
+    ledger.reserve("a", 1.0)
+    with pytest.raises(ValueError, match="reason"):
+        ledger.release("a", "")
+    assert ledger.spent() == pytest.approx(1.0)
+
+
+def test_a_ledger_file_that_both_settles_and_releases_a_label_is_refused(tmp_path):
+    path = tmp_path / "ledger.json"
+    entries = [
+        {"label": "a", "wall_seconds": 0.0, "estimated_usd": 1.0, "kind": "reserved"},
+        {"label": "a", "wall_seconds": 5.0, "estimated_usd": 0.5, "kind": "measured"},
+        {"label": "a", "wall_seconds": 0.0, "estimated_usd": 1.0, "kind": "released"},
+    ]
+    path.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    with pytest.raises(mh.LedgerError, match="settled and released"):
+        mh.Ledger(path).spent()
 
 
 # --- the GPU report and the check -----------------------------------------------------------------
@@ -528,7 +623,7 @@ def test_the_dry_plan_is_smaller_than_the_reported_one_and_both_fit_the_cap():
 
 
 def test_the_plans_do_not_mix_the_two_sets_of_request_counts():
-    # D5/D6: the dry run is small, the reported run is finalised in Task 9.
+    # D5/D6: the dry run is small, the reported run was finalised in S11 Task 9 from the dry run.
     assert mh.sweep_plan("dry").workloads != mh.sweep_plan("reported").workloads
 
 
@@ -1139,3 +1234,23 @@ def test_importing_modal_helpers_does_not_import_modal_torch_or_env_report():
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+# --- the reported plan, finalised in S11 Task 9 from the dry run ------------------------------------
+
+
+def test_the_reported_plan_is_45_minutes_and_100_requests_per_point_for_both_workloads():
+    # 100 requests per point matches the committed Apple M6 row; the hard timeout (and so the
+    # reservation) did not change from the fix round of Task 6, only the number of requests.
+    plan = mh.sweep_plan("reported")
+    assert plan.max_minutes == 45.0
+    assert [w.num_requests for w in plan.workloads] == [100, 100]
+    sharegpt, fixed = plan.workloads
+    assert sharegpt.rates == (1.0, 2.0, 4.0, 8.0, 16.0, math.inf)
+    assert fixed.rates == (1.0, 4.0, 16.0, math.inf)
+    assert (sharegpt.warmup, fixed.warmup) == (4, 4)
+    assert (sharegpt.seed, fixed.seed) == (0, 0)
+    assert (fixed.prompt_tokens, fixed.output_tokens) == (213, 219)
+    assert plan.request_timeout == 600.0
+    # the hard reservation: 45 minutes, plus the 2-minute startup allowance of the Modal job
+    assert plan.estimate_usd + 2.0 * plan.hourly_usd / 60 == pytest.approx(2.2124, abs=1e-4)

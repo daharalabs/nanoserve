@@ -49,7 +49,7 @@ milestones:
       - id: S11
         title: Container, Modal runner, A100 baseline
         status: in_progress
-        prs: [61, 62, 63]
+        prs: [61, 62, 63, 65]
       - id: S12
         title: Docs, figures, explainer media, tag v0.1.0
         status: todo

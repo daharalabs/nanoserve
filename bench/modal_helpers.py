@@ -14,6 +14,9 @@ The $5 that Sourav approved for S11 (2026-12-30) is enforced here, not only in p
   run is launched (``reserved_run`` does the sequence), so a run that is killed or hangs until its
   own timeout still counts in full; the measured figure replaces the reservation only when the run
   has come back;
+* ``Ledger.release`` hands a reservation back when the run failed before any GPU container billed
+  time (a wrong profile, an image build error): the entry stays in the file and a ``released``
+  entry offsets it, and a label that was already settled cannot be released;
 * ``assert_within_cap`` refuses a run whose estimate would take spent plus reserved past the cap;
 * ``timeout_seconds`` turns the remaining budget into the Modal function's timeout, so a function
   that hangs is killed before it spends more than is left.
@@ -49,8 +52,9 @@ RATES: dict[str, float] = {
 
 # The total Sourav approved for S11 (2026-12-30: "5 dollar modal spend is approved").
 DEFAULT_CAP_USD = 5.0
-# The ledger file, under artifacts/ of the repository (git ignores it, so no spend record is
-# committed): ``default_ledger_path(repo_root)``.
+# A ledger file under artifacts/ of a repository (git ignores it): ``default_ledger_path(repo_root)``.
+# ``bench/modal_app.py`` does NOT use it any more: a fresh clone or worktree would forget the spend,
+# so the app keeps one ledger per user, ``~/.nanoserve/modal-ledger.json`` (S11 Task 6, fix round).
 LEDGER_RELATIVE_PATH = Path("artifacts") / "modal" / "ledger.json"
 
 
@@ -126,7 +130,7 @@ def timeout_seconds(remaining_usd: float, hourly_usd: float) -> int:
 
 # --- the ledger ---------------------------------------------------------------------------------
 
-LEDGER_KINDS = ("spent", "reserved", "measured")
+LEDGER_KINDS = ("spent", "reserved", "measured", "released")
 
 
 def default_ledger_path(repo_root: Path | str) -> Path:
@@ -142,12 +146,15 @@ def default_ledger_path(repo_root: Path | str) -> Path:
 @dataclass(frozen=True)
 class LedgerEntry:
     """``kind`` is ``spent`` (a plain cost), ``reserved`` (the estimate of a run that was
-    launched, counted in full) or ``measured`` (the figure that replaces that run's reservation)."""
+    launched, counted in full), ``measured`` (the figure that replaces that run's reservation) or
+    ``released`` (offsets the reservation of a run that never billed; ``estimated_usd`` is the
+    amount freed and ``note`` says why)."""
 
     label: str
     wall_seconds: float
     estimated_usd: float
     kind: str = "spent"
+    note: str = ""
 
 
 def _check_entry(label: object, wall_seconds: object, estimated_usd: object, kind: object) -> None:
@@ -162,11 +169,16 @@ def _check_entry(label: object, wall_seconds: object, estimated_usd: object, kin
 
 def _total(entries: Sequence[LedgerEntry]) -> float:
     """What the entries add up to: a reservation counts in full until its label has a measured
-    entry, which replaces it (both stay in the file)."""
+    entry, which replaces it, or a released entry, which offsets it (all stay in the file)."""
     measured = {e.label: e.estimated_usd for e in entries if e.kind == "measured"}
+    released = {e.label for e in entries if e.kind == "released"}
     reserved = {e.label for e in entries if e.kind == "reserved"}
     figures = [e.estimated_usd for e in entries if e.kind == "spent"]
-    figures += [measured.get(e.label, e.estimated_usd) for e in entries if e.kind == "reserved"]
+    figures += [
+        0.0 if e.label in released else measured.get(e.label, e.estimated_usd)
+        for e in entries
+        if e.kind == "reserved"
+    ]
     figures += [usd for label, usd in measured.items() if label not in reserved]
     return math.fsum(figures)
 
@@ -203,7 +215,11 @@ class Ledger:
             raw = data["entries"]
             entries = [
                 LedgerEntry(
-                    e["label"], float(e["wall_seconds"]), float(e["estimated_usd"]), e["kind"]
+                    e["label"],
+                    float(e["wall_seconds"]),
+                    float(e["estimated_usd"]),
+                    e["kind"],
+                    str(e.get("note", "")),
                 )
                 for e in raw
             ]
@@ -214,6 +230,11 @@ class Ledger:
                 _check_entry(e.label, e.wall_seconds, e.estimated_usd, e.kind)
             except ValueError as error:
                 raise LedgerError(f"{self.path} holds a bad entry: {error}") from error
+        both = {e.label for e in entries if e.kind == "measured"} & {
+            e.label for e in entries if e.kind == "released"
+        }
+        if both:  # a run that billed cannot also have been released: fail closed
+            raise LedgerError(f"{self.path}: {sorted(both)} are both settled and released")
         return entries
 
     def entries(self) -> list[LedgerEntry]:
@@ -246,6 +267,7 @@ class Ledger:
                     "wall_seconds": e.wall_seconds,
                     "estimated_usd": e.estimated_usd,
                     "kind": e.kind,
+                    **({"note": e.note} if e.note else {}),
                 }
                 for e in entries
             ]
@@ -288,7 +310,7 @@ class Ledger:
         Call it BEFORE the run is launched. The reservation counts in full until ``settle``."""
 
         def check(entries: list[LedgerEntry]) -> None:
-            if any(e.label == label and e.kind == "reserved" for e in entries):
+            if any(e.label == label and e.kind in ("reserved", "released") for e in entries):
                 raise ValueError(f"{label!r} is already reserved")
             assert_within_cap(_total(entries), estimated_usd, cap)
 
@@ -303,8 +325,38 @@ class Ledger:
                 raise ValueError(f"no reservation for {label!r}")
             if any(e.label == label and e.kind == "measured" for e in entries):
                 raise ValueError(f"{label!r} is already settled")
+            if any(e.label == label and e.kind == "released" for e in entries):
+                raise ValueError(f"{label!r} is already released")
 
         self._add(LedgerEntry(label, wall_seconds, measured_usd, "measured"), check)
+
+    def release(self, label: str, reason: str) -> None:
+        """Hand back the reservation of ``label``, for a run that provably failed BEFORE any GPU
+        container billed time (a wrong profile, an image build error, a wrong GPU). A ``released``
+        entry offsets the reservation in ``spent()``; neither entry is deleted. ``ValueError`` when
+        there is no reservation, when the label was already settled (the run billed: that cannot
+        be undone) or already released, or when ``reason`` is empty.
+
+        Call it only with proof that nothing billed; a run that may have billed keeps its
+        reservation until ``settle``."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("release needs a reason (why nothing billed)")
+
+        def check(entries: list[LedgerEntry]) -> None:
+            reservation = [e for e in entries if e.label == label and e.kind == "reserved"]
+            if not reservation:
+                raise ValueError(f"no reservation for {label!r}")
+            if any(e.label == label and e.kind == "measured" for e in entries):
+                raise ValueError(f"{label!r} is already settled")
+            if any(e.label == label and e.kind == "released" for e in entries):
+                raise ValueError(f"{label!r} is already released")
+            freed.append(reservation[0].estimated_usd)
+
+        freed: list[float] = []
+        with self._locked():
+            entries = self._read()
+            check(entries)
+            self._write([*entries, LedgerEntry(label, 0.0, freed[0], "released", reason.strip())])
 
 
 def reserved_run(
@@ -405,10 +457,10 @@ class WorkloadPlan:
     output_tokens: int | None = None
 
 
-# PROVISIONAL (S11 Task 5). Nothing here was measured on the A100: the dry run (Task 7, visit B)
-# measures how long a point takes, and the reported values below are finalised in Task 9 from those
-# measurements. They are small on purpose, and ``tests/test_modal_helpers.py`` only requires that
-# they fit the $5 cap.
+# The ``dry`` plan is small on purpose (S11 Task 5). The ``reported`` plan was provisional until the
+# dry run measured how long a point takes; it is finalised in S11 Task 9 from that run (see the
+# comment at ``_PLAN_SETTINGS``). ``tests/test_modal_helpers.py`` requires that every plan fits the
+# $5 cap.
 #
 # One timeout for both engines and both workloads: results with different timeouts are not
 # comparable (``bench.report.headline_ratio`` compares ``client_settings``). 600 s is the
@@ -436,9 +488,34 @@ _PLAN_SETTINGS: dict[str, dict[str, Any]] = {
         "sharegpt": {"num_requests": 16, "rates": (1.0, math.inf), "warmup": 2},
         "fixed_len": {"num_requests": 16, "rates": (1.0, math.inf), "warmup": 2},
     },
-    # reported: the numbers of the baseline. Provisional until Task 9.
+    # reported: the numbers of the baseline, finalised in S11 Task 9 from the dry run.
+    #
+    # Evidence (MEASURED on 2027-01-02 on Modal, A100-SXM4-40GB, label
+    # dry-bf7fe39795-20270102T093325Z; files under
+    # artifacts/modal/results/dry-bf7fe39795-20270102T093325Z/: outcome.json, progress.json,
+    # results/*.json, logs/): the dry run took 464.9 s of wall time in total. The nanoserve stage
+    # took 164.7 s, of which the four sweeps lasted 19.6 + 8.0 s (fixed_len) and 25.3 + 21.7 s
+    # (ShareGPT). The vLLM stage took 289.7 s, of which the four sweeps lasted 13.6 + 0.9 s and
+    # 13.9 + 2.2 s; the vLLM server start took about 116 s each (two starts). So the fixed overhead
+    # is about 350 s, and a saturated nanoserve point on ShareGPT costs about 1.5 s per request at
+    # these rates.
+    #
+    # Projection (DERIVED from those measurements, approximate, not measured): at 100 requests per
+    # point the reported plan is about 1860 s of work (about 31 minutes) = overhead 350 s +
+    # nanoserve sweeps about 1175 s + vLLM sweeps about 335 s. That fits the 45-minute hard timeout
+    # with room to spare. With the 2-minute startup allowance (33 minutes) the estimate is near
+    # 1.55 USD (DERIVED from the rate card), against the 2.2124 USD hard reservation (45 minutes
+    # plus the allowance), which is what the cap checks.
+    #
+    # Decision (controller, S11 ledger): 100 requests per point for both workloads. It matches the
+    # committed Apple M6 row's 100 requests per point and tightens the p95. Rates, warmup, seed,
+    # request timeout, SLO and the 45-minute hard timeout are unchanged; so is the reservation,
+    # which is derived from the timeout. Only the number of requests changed (it was 60).
     "reported": {
-        "max_minutes": 60.0,  # D6: visit C at most 60 minutes (a target, not a measurement)
+        # D6 said 60 minutes; the fix round of S11 Task 6 shortened it to 45 so that fetch + visit A
+        # + visit B + this, each with its startup allowance, fit the $5 cap together. The timeout
+        # is a ceiling on cost, not a measurement; the projection above is the expected run time.
+        "max_minutes": 45.0,
         "sharegpt": {
             "num_requests": 100,
             "rates": (1.0, 2.0, 4.0, 8.0, 16.0, math.inf),
@@ -484,7 +561,7 @@ class SweepPlan:
 
 
 def sweep_plan(kind: Literal["dry", "reported"]) -> SweepPlan:
-    """The plan of a ``dry`` or a ``reported`` visit (provisional values, see above)."""
+    """The plan of a ``dry`` or a ``reported`` visit (see ``_PLAN_SETTINGS`` for where the values come from)."""
     if kind not in _PLAN_SETTINGS:
         raise ValueError(f"plan kind must be 'dry' or 'reported', got {kind!r}")
     settings = _PLAN_SETTINGS[kind]

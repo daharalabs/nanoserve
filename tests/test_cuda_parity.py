@@ -17,10 +17,9 @@ They need the real weights in ``./models`` and a CUDA device, so they carry ``cu
 
 Qwen3 also has a bfloat16 case of each check (S11 D7, ``..._bf16``): bfloat16 is what nanoserve runs
 on the A100, which is the first device to run it, and the T4 has no native bfloat16, so they skip
-there with a capability reason. They only record ``measure_hf_bf16_*`` and ``measure_teacher_bf16_*``
-and assert nothing numeric (the S10 measurement form: the tolerance is infinity) until the tolerance
-is pinned by R11 from the A100 measurement. Gemma is gated and not benchmarked, so it has no
-bfloat16 case.
+there with a capability reason. They record ``measure_hf_bf16_*`` and ``measure_teacher_bf16_*``
+and bound them by ``HF_BF16_TOL`` and ``TEACHER_BF16_TOL``, pinned by R11 from the A100
+measurement. Gemma is gated and not benchmarked, so it has no bfloat16 case.
 
 Each tolerance is the smallest one-digit number at least 10 times the maximum measured on the T4
 (S04 R11); the measurement and the platform are in the comment next to the table.
@@ -77,12 +76,20 @@ HF_FP16_TOL = {QWEN: 0.4, GEMMA: 0.4}
 # model's smallest measured gap, so an argmax flip at any step with a gap above it fails.
 TEACHER_TOL = {QWEN: 0.6, GEMMA: 0.8}
 
-# bfloat16 on the A100 (S11 D7): not measured yet, so infinity (the S10 measurement form). Each bound
-# is pinned by R11 after the A100 measurement in S11 (Task 7: the smallest one-digit number at least
-# 10 times the measured maximum, with the measurement and platform in this comment), and then these
-# two tables leave the pending list of tests/test_tolerance_tables.py.
-HF_BF16_TOL = {QWEN: float("inf")}
-TEACHER_BF16_TOL = {QWEN: float("inf")}
+# bfloat16 on the A100 (S11 D7). Measured on 2027-01-02 on Modal, NVIDIA A100-SXM4-40GB (40960
+# MiB, driver 620.70.10, torch 2.15.0+cu132 (CUDA 13.2), Triton 3.9.0), real Qwen3-0.6B weights,
+# from artifacts/modal/results/preflight-69094d051f-20270102T083952Z/junit-tests-parity-qwen3.xml
+# (and preflight.json, key measures). D13a: the largest |ours - HF| over the full-vocabulary
+# first-token logits was 0.25 (measure_hf_bf16_qwen3), the argmax was equal and the reference's
+# top-two gap was 4.125. D13b: the largest |triton - reference| over the logits of the 17 steps
+# (611-token prompt) was 0.25 (measure_teacher_bf16_qwen3), the prefill difference was 0.0, there
+# were 0 argmax flips, and the smallest top-two gap of the reference was 3.375. Each tolerance is
+# the smallest one-digit number at least 10 times the maximum (S04 R11): 10 * 0.25 = 2.5 gives 3.
+# The argmax assertions apply only where the gap exceeds the tolerance, and both measured gaps
+# (4.125 and 3.375) do, so they stay meaningful. The same run measured float16 at 0.04296875 (HF)
+# and 0.046875 (teacher-forced), inside the T4 bounds above.
+HF_BF16_TOL = {QWEN: 3}
+TEACHER_BF16_TOL = {QWEN: 3}
 
 
 def assert_one_leading_bos(model: str, ids: list[int]) -> None:
